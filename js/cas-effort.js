@@ -53,6 +53,7 @@ export const pictureLine = p => (p ? `Picture: ${PICTURES[p.picture]}` : '');
 export function whyLine(e, p) {
   if (e && e.reason && (!p || p.rule === 'effort')) return e.reason;
   if (!p) return e && e.reason ? e.reason : '';
+  if (p.rule === 'old' && !p.upTo) return 'Tapping Done pays all of it, whether or not every step is ticked.' + (e && e.reason ? ' Size ' + e.label + ': ' + e.reason : '');
   if (p.rule === 'old') return 'Today a card pays for its steps, plus extra for a decision, for finishing it and for a revenue card. Finishing every step pays the most.' + (e && e.reason ? ' Size ' + e.label + ': ' + e.reason : '');
   if (p.rule === 'flat') return 'Every finished card pays the same.';
   return e && e.reason ? e.reason : 'No reason was given for this size.';
@@ -64,4 +65,14 @@ export function earnedTag(row) {
   const n = row && Number.isInteger(row.xp_earned) && row.xp_earned >= 0 && row.xp_earned <= 1000 ? row.xp_earned : null;
   if (n == null) return '';
   return e ? `${e.label} · ${n} XP earned` : `${n} XP earned`;
+}
+
+const TAP_FIELDS = ['steps_done_by_tap', 'steps_auto_done'];
+/** A done-log row's count of steps the Done tap marked done for him, in plain words; '' when the row carries no count or it is 0. */
+export function doneTapLine(row) {
+  if (!row || typeof row !== 'object') return '';
+  const f = TAP_FIELDS.find(k => own(row, k));
+  const n = f ? row[f] : null;
+  if (!Number.isInteger(n) || n <= 0 || n > 200) return '';
+  return `${n} step${n === 1 ? '' : 's'} marked done by the Done tap`;
 }

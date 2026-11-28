@@ -116,7 +116,7 @@ test('the Desk and the app use it: tick boxes on steps, his own tap sets the pla
   assert.match(desk, /document\.addEventListener\('visibilitychange', \(\) => \{ if \(document\.hidden\) saveScroll\(\); \}\)/);
   assert.match(desk, /window\.addEventListener\('pagehide', saveScroll\)/);
   assert.match(desk, /if \(kind === 'done' \|\| kind === 'choice'\) _place\.clearCard\(id\)/);
-  assert.match(desk, /_place\.prune\(data\.feed\.items\.filter\(i => i && i\.status === 'open'\)/);
+  assert.match(desk, /const open = data\.feed\.items\.filter\(i => i && i\.status === 'open'\)\.map\(i => String\(i\.id\)\); _place\.prune\(open\);/);
   assert.match(desk, /restorePlace\(\)/);
   assert.match(desk, /watchPlace\(panel\)/);
   const asked = app.indexOf('resumeDesk = deskPlaceWanted()'); const first = app.indexOf("switchTab('cas');        // start on Cas");

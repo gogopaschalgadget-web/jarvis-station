@@ -52,6 +52,7 @@
 .dk-donerow { padding: 9px 14px; border-top: 1px dashed #3c3423; font-size: 13px; color: var(--dk-text); }
 .dk-donerow:first-of-type { border-top: 0; }
 .dk-donerow small { display: block; margin-top: 2px; color: var(--dk-muted); font-size: 12px; text-transform: capitalize; }
+.dk-donerow .dk-taplog { text-transform: none; }
 
 .station-nav .nav-item[data-tab="desk"] .nav-icon svg { display: block; }
 @media (max-width: 420px) { .station-nav .nav-label { font-size: 9.5px; } }

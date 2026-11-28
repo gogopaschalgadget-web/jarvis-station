@@ -5,7 +5,8 @@ import { syncLook } from './cas-themes.js?v=cas111';
 import { barAnimates } from './cas-reveal-logic.js?v=cas117';
 import { initReveal, scheduleReveal, cancelReveal, pollReveals, revealWaiting } from './cas-reveal.js?v=cas117';
 import { normalizeStuckMeta, stuckStatus, clockNow, ageSeconds, heldLine, heldRepeated, slideFraction, slideDone, normalizeRepairXp, repairChip, STUCK_MAX, countLine, countNear, oneLine, UNSTUCK_NOTE, SEND_NOTE } from './cas-stuck.js?v=cas107';
-import { normalizeEffort, effortTag, earnedTag, ruleOf, previewOf, promiseTag, pictureLine, whyLine } from './cas-effort.js?v=cas114';
+import { normalizeEffort, effortTag, earnedTag, ruleOf, previewOf, promiseTag, pictureLine, whyLine, doneTapLine } from './cas-effort.js?v=cas114';
+import { makeTickSync, TICK_TIMEOUT_MS, serverTicks } from './cas-ticks.js?v=cas114';
 import { makePlaceStore, restoreTargetOf, wantsDeskOf } from './cas-place.js?v=cas122';
 import { initCreature, loadCreature, tileNode, denNode, creatureShown, cheer, setRule } from './cas-creature.js?v=cas123';
 import { normalizeProgress, xpLine, rankUpOf, plateFor, nextPlate, makeRankMemory } from './cas-progress.js?v=cas104';
@@ -56,7 +57,21 @@ let _placeScroll = null;
 /** For app.js: did he leave the Desk with a card open (so a start goes back there), remember which tab he is on, and forget it all on sign-out. */
 export const deskPlaceWanted = () => { try { return wantsDeskOf(_start); } catch { return false; } };
 export const rememberTab = tab => { try { _place.setTab(tab); } catch { /* no memory is fine */ } };
-export const forgetPlace = () => { try { _place.forget(); } catch { /* nothing to forget */ } };
+export const forgetPlace = () => { try { _place.forget(); } catch { /* nothing to forget */ } try { _sync.forget(); } catch { /* nothing to forget */ } };
+/** One tick to the server's step route, with a time limit so a slow or dead network never holds anything. Never throws. */
+async function sendTick(body) {
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = setTimeout(() => { try { if (ctl) ctl.abort(); } catch { /* already over */ } }, TICK_TIMEOUT_MS);
+  try {
+    const tok = _o.getToken();
+    if (!tok) return { ok: false, status: 0, json: {} };
+    const res = await fetch(`${_o.apiBase}/api/station/desk/step`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined });
+    const json = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, json };
+  } catch { return { ok: false, status: 0, json: {} }; } finally { clearTimeout(timer); }
+}
+const _sync = makeTickSync((() => { try { return localStorage; } catch { return null; } })(), sendTick);
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', () => { try { _sync.flush(); } catch { /* the next load tries again */ } });
 const _effOpen = new Set();
 let _den = false;
 const _whys = new Map();
@@ -83,9 +98,9 @@ function button(cls, text, fn) {
 
 export function doneList(data) {
   const log = data && data.done_log;
-  if (Array.isArray(log)) return log.map(d => ({ title: d.title, project: d.project, note: [d.date, d.answer ? shorten(d.answer, 110) : ''].filter(Boolean).join(' · '), seen: d.first_seen || 0, earned: earnedTag(d) }));
+  if (Array.isArray(log)) return log.map(d => ({ title: d.title, project: d.project, note: [d.date, d.answer ? shorten(d.answer, 110) : ''].filter(Boolean).join(' · '), seen: d.first_seen || 0, earned: earnedTag(d), tap: doneTapLine(d) }));
   const feed = data && data.feed;
-  const out = ((feed && feed.done_since_last_look) || []).map(d => ({ title: d.title, project: d.project, note: '', seen: 0, earned: earnedTag(d) }));
+  const out = ((feed && feed.done_since_last_look) || []).map(d => ({ title: d.title, project: d.project, note: '', seen: 0, earned: earnedTag(d), tap: doneTapLine(d) }));
   ((feed && feed.items) || []).filter(i => i.status !== 'open').forEach(i => {
     out.push({ title: i.title, project: i.project, note: i.status === 'done' ? 'Done' : 'Answered' + (i.answer ? ': ' + shorten(i.answer, 110) : ''), seen: 0 });
   });
@@ -142,6 +157,7 @@ function say(text, undo) {
 async function answer(id, kind, extra = {}) {
   if (_busy.has(id)) return;
   _busy.add(id);
+  if (kind === 'done') { try { await _sync.settle(id); } catch { /* waiting ticks never block Done */ } }
   const res = await post('/answer', { id, kind, ...extra });
   _busy.delete(id);
   if (!res.ok) {
@@ -151,7 +167,7 @@ async function answer(id, kind, extra = {}) {
   }
   _whys.delete(id);
   _need.delete(id);
-  if (kind === 'done' || kind === 'choice') _place.clearCard(id);   // the card is finished: its ticks and its place are forgotten
+  if (kind === 'done' || kind === 'choice') _place.clearCard(id); _sync.clearCard(id);   // the card is finished: its ticks and its place are forgotten
   const undoable = kind === 'choice' || kind === 'done' || kind === 'notnow';
   const xp = kind === 'done' || kind === 'choice' ? xpLine(res.json) : '';
   const up = rankUpOf(res.json);
@@ -309,13 +325,18 @@ function tickBox(cardId, index, li, on) {
   b.append(el('span', 'dk-tick-m', '✓'));
   const paint = v => { b.setAttribute('aria-checked', String(v)); li.classList.toggle('ticked', v); };
   paint(on);
-  b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); paint(_place.toggle(cardId, index)); });
+  b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); const was = _sync.shown(cardId, _place.ticked(cardId)).has(index);
+    const now = !was;
+    _place.setTick(cardId, index, now);   // the tick shows at once and is kept on the phone
+    if (now) _sync.tick(cardId, index).catch(() => {}); else _sync.untick(cardId, index);   // the send is never waited for
+    paint(now);
+  });
   return b;
 }
 
 function stepsList(steps, terms, seen, cardId) {
   const ol = el('ol', 'dk-steps');
-  const ticked = cardId ? _place.ticked(cardId) : new Set();
+  const ticked = cardId ? _sync.shown(cardId, _place.ticked(cardId)) : new Set();
   steps.forEach((s, i) => {
     const p = stepParts(s);
     const detail = stepDetail(s);
@@ -1133,6 +1154,7 @@ function draw() {
       row.append(el('span', '', d.title));
       if (d.project || d.note) row.append(el('small', '', [d.project ? words(d.project) : '', d.note].filter(Boolean).join(' · ')));
       if (d.earned) row.append(el('span', 'dk-eff earned', d.earned));
+      if (d.tap) row.append(el('small', 'dk-taplog', d.tap));
       box.append(row);
     });
     wrap.append(box);
@@ -1153,6 +1175,16 @@ function load(force) {
   }
   _inflightP = doLoad(force);
   return _inflightP;
+}
+
+/** The server's ticks come in beside the ones this phone holds; ticks only this phone holds are queued to go; then the queue gets its tries. Never throws. */
+function syncTicks(data) {
+  const cards = data.feed.items.filter(i => i && i.status === 'open' && Array.isArray(i.steps) && i.steps.length).map(i => ({ id: String(i.id), ticks: [..._place.ticked(String(i.id))] }));
+  _sync.reconcile(data.steps_done, cards);
+  if (data.steps_done && typeof data.steps_done === 'object') {
+    cards.forEach(c => { const have = _place.ticked(c.id); _sync.shown(c.id, have).forEach(n => { if (!have.has(n)) _place.setTick(c.id, n, true); }); });
+  }
+  _sync.flush().catch(() => {});
 }
 
 async function doLoad(force) {
@@ -1179,7 +1211,7 @@ async function doLoad(force) {
     if (!_doneOpen) _lookBase = lastLook();
     _state = data.feed && Array.isArray(data.feed.items) ? 'ready' : 'empty';
     _loadedAt = Date.now();
-    if (_state === 'ready') { try { _place.prune(data.feed.items.filter(i => i && i.status === 'open').map(i => String(i.id))); restorePlace(); } catch { /* his place is a nicety */ } }
+    if (_state === 'ready') { try { const open = data.feed.items.filter(i => i && i.status === 'open').map(i => String(i.id)); _place.prune(open); _sync.prune(open); syncTicks(data); restorePlace(); } catch { /* his place is a nicety */ } }
     try { loadCreature(false).then(r => { if (r && _panel && _sub === LANDING_SUB) drawQuiet(); }); } catch { /* the Desk never depends on the creature */ }
     _refreshFailed = false;
   } catch {

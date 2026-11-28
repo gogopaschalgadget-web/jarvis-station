@@ -77,6 +77,18 @@ export function makePlaceStore(storage, now = Date.now) {
       save();
       return on;
     },
+    /** Set one step ticked or not (not a flip); returns whether it is ticked now. Used when the server's ticks are merged in. */
+    setTick(id, index, on) {
+      load();
+      if (!ID_RE.test(String(id)) || !Number.isInteger(index) || index < 0 || index >= MAX_STEPS) return false;
+      const cur = new Set(mem.ticks[id] || []);
+      if (on) cur.add(index); else cur.delete(index);
+      if (cur.size) mem.ticks[id] = [...cur].sort((a, b) => a - b); else delete mem.ticks[id];
+      const ids = Object.keys(mem.ticks);
+      if (ids.length > MAX_CARDS) delete mem.ticks[ids.find(k => k !== id)];
+      save();
+      return !!on;
+    },
     /** A card is done: forget its ticks, and the place if it was the open one. */
     clearCard(id) {
       load();
