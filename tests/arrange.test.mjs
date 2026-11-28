@@ -148,6 +148,7 @@ test('the Settings row starts Arrange mode and the Bulletin Board tab has no sta
   const row = settingsRowHtml();
   assert.match(row, /id="arrange-btn"/);
   assert.match(row, />Arrange tiles</);
+  assert.match(read('js/app.js'), /id="build-value"[\s\S]{0,80}\$\{settingsRowHtml\(\)\}\s*<\/div>/, 'the row sits inside the Station Settings card');
   assert.match(row, /Change the order of the tiles on the Bulletin Board\./);
   const app = read('js/app.js');
   assert.match(app, /\$\{settingsRowHtml\(\)\}/);

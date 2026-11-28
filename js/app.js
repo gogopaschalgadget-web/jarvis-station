@@ -1983,8 +1983,8 @@ function renderSettings() {
       <div class="stat-row"><span class="stat-label">API endpoint</span><span class="stat-value">/api/station/status</span></div>
       <div class="stat-row"><span class="stat-label">Device</span><span class="stat-value">${esc(getDeviceId().slice(0,8)||'?')}</span></div>
       <div class="stat-row"><span class="stat-label">Build</span><span class="stat-value" id="build-value">${CHECKING}</span></div>
+      ${settingsRowHtml()}
     </div>
-    ${settingsRowHtml()}
     <div class="panel-card" style="cursor:pointer" id="reload-card">
       <div class="panel-card-title" style="color:var(--accent-cyan);text-align:center">Force Refresh</div>
     </div>

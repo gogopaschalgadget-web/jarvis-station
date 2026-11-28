@@ -147,8 +147,9 @@ export function makeArranger({ storage, doc, onChange }) {
   return api;
 }
 
-export function settingsRowHtml() {
-  return '<div class="panel-card" id="arrange-btn" role="button" tabindex="0" style="cursor:pointer">'
-    + '<div class="panel-card-title" style="color:var(--accent-gold);text-align:center">Arrange tiles</div>'
-    + '<div class="stat-label" style="text-align:center;margin-top:4px">Change the order of the tiles on the Bulletin Board.</div></div>';
+export function settingsRowHtml() {   // one row inside the Station Settings card, in its own style
+  return '<div class="stat-row" id="arrange-btn" role="button" tabindex="0" style="cursor:pointer;min-height:44px;align-items:center">'
+    + '<span><span class="stat-label" style="display:block;color:var(--accent-gold)">Arrange tiles</span>'
+    + '<span class="stat-label" style="display:block;font-size:12px">Change the order of the tiles on the Bulletin Board.</span></span>'
+    + '<span class="stat-value" aria-hidden="true">Open</span></div>';
 }

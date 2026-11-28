@@ -516,7 +516,8 @@ html[data-mode="professional"] .cr-tile, html[data-mode="professional"] .dk-rewa
 .ar-btn { flex: 1; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 2px ridge var(--dk-brass); background: linear-gradient(#f3dd9e, #d9b25a); color: #2a1a05; font: 800 14px var(--dk-ui); }
 .ar-btn:disabled { opacity: .4; }
 .ar-reset { display: block; min-height: 44px; margin-top: 4px; padding: 0; background: none; border: 0; color: var(--dk-brass-hi); font: 800 13px var(--dk-ui); text-decoration: underline; }
-.ar-say { margin: 2px 0 0; min-height: 18px; font: 600 13px var(--dk-ui); color: #bfe8c8; }
+.ar-say:empty { display: none; }
+.ar-say { margin: 2px 0 0; font: 600 13px var(--dk-ui); color: #bfe8c8; }
 .ar-tile { display: flex; align-items: stretch; gap: 8px; margin: 0 0 12px; padding: 6px; border-radius: 12px; outline: 2px dashed var(--dk-brass-lo); }
 .ar-body { flex: 1; min-width: 0; pointer-events: none; }
 .ar-body > * { margin-bottom: 0; }
