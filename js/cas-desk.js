@@ -14,6 +14,7 @@ import { showRankUp } from './cas-rankup.js?v=cas104';
 import { initGallery, invalidateGallery } from './cas-gallery.js?v=cas117';
 import { stillFor, startPicture, watchMachines, machineName } from './cas-machines.js?v=cas104';
 import { tileArt, PLACES, ROWS, BENCH, tileBuckets, loopsFor, lampFor, tileAfterJump, viewFor } from './cas-places.js?v=cas104';
+import { makeArranger } from './cas-arrange.js?v=cas126';
 import { openIds, returnDay, LANDING_SUB, DESK_SUBS, unseenLinks, SHOWN, rankItems, itemsById, orderedIds, moveTo, stepBy, dropIndex, pinnedAfterMove, stepParts, stepDetail, termMap, textParts, plainItem, cleanSources, holdUntil, holdDates, serverDay, heldCards, dayWords, HOLD_REASONS, isHttps, linkHost, linkAction, deskRows, casMessage } from './cas-desk-logic.js?v=cas93';
 import { normalizeBlueprints, blueprintView, ideasForPlace, dependsTitles, STATE_WORDS, makeWanter, makeAskLog, askedLine, OPEN_STATES, ideaArt, drawerPlan } from './cas-blueprints.js?v=cas97';
 
@@ -105,6 +106,7 @@ const _busy = new Set();
 const _sentKids = new Set();
 let _onData = () => {};
 let _sub = LANDING_SUB;
+const _arr = makeArranger({ storage: (() => { try { return window.localStorage; } catch { return null; } })(), doc: typeof document === 'undefined' ? undefined : document, onChange: () => { if (_panel) draw(); } });
 const SUBS = DESK_SUBS;
 
 function el(tag, cls, text) {
@@ -988,7 +990,7 @@ function startDrag(e, handle, id) {
 function subTabs() {
   const row = el('div', 'or-tabs');
   SUBS.forEach(([key, label]) => {
-    const b = button('or-tab' + (_sub === key ? ' on' : ''), label, () => { _sub = key; loadSub(); draw(); });
+    const b = button('or-tab' + (_sub === key ? ' on' : ''), label, () => { _arr.leave(); _sub = key; loadSub(); draw(); });
     b.setAttribute('aria-pressed', String(_sub === key));
     row.append(b);
   });
@@ -1048,6 +1050,7 @@ function draw() {
     return;
   }
 
+  if (_sub === 'bulletin' && _arr.isOn()) wrap.append(_arr.bar());
   if (_state === 'idle' || _state === 'loading') { wrap.append(el('p', 'dk-note', 'Loading...')); return; }
   if (_state === 'failed') {
     wrap.append(el('p', 'dk-note', 'Not available right now.'), button('dk-btn', 'Try again', () => load(true)));
@@ -1067,10 +1070,26 @@ function draw() {
     if (_den) {
       try { wrap.replaceChildren(denNode(need, () => { _den = false; draw(); })); panel.scrollTop = 0; return; } catch { _den = false; }
     }
-    try { const tile = tileNode(need, () => { _den = true; draw(); }); if (tile) wrap.append(tile); } catch { /* the Bulletin Board never depends on the creature */ }
-    if (prog) wrap.append(progressBlock(prog));
-    if (revealWaiting()) wrap.append(el('p', 'dk-note', revealWaiting() === 1 ? 'A picture is on its way.' : revealWaiting() + ' pictures are on their way.'));
-    renderBulletin(wrap, [{ label: 'Cards that need you', value: String(need), note: 'on the Work Desk' }, { label: 'Done log', value: String(logged), note: 'cards finished' }]);
+    const groups = [];
+    try { const tile = tileNode(need, () => { _den = true; draw(); }); if (tile) groups.push({ id: 'creature', label: 'Creature', nodes: [tile] }); } catch { /* the Bulletin Board never depends on the creature */ }
+    if (prog) {
+      const rank = [progressBlock(prog)];
+      if (revealWaiting()) rank.push(el('p', 'dk-note', revealWaiting() === 1 ? 'A picture is on its way.' : revealWaiting() + ' pictures are on their way.'));
+      groups.push({ id: 'rank', label: 'Owner rank', nodes: rank });
+    } else if (revealWaiting()) {
+      groups.push({ id: 'rank', label: 'Pictures note', nodes: [el('p', 'dk-note', revealWaiting() === 1 ? 'A picture is on its way.' : revealWaiting() + ' pictures are on their way.')] });
+    }
+    const board = el('div');
+    renderBulletin(board, [{ label: 'Cards that need you', value: String(need), note: 'on the Work Desk' }, { label: 'Done log', value: String(logged), note: 'cards finished' }]);
+    const fixed = [];
+    let last = null;
+    Array.from(board.childNodes).forEach((n, i) => {
+      if (i === 0) { last = { id: 'numbers', label: 'Numbers', nodes: [n] }; groups.push(last); }
+      else if (n.className === 'bb-h') { last = { id: 'report:' + n.textContent, label: n.textContent, nodes: [n] }; groups.push(last); }
+      else if (last && last.id !== 'numbers') last.nodes.push(n);
+      else fixed.push(n);
+    });
+    wrap.append(..._arr.arrange(groups, fixed));
     try { _stopMachines = watchMachines(wrap); } catch { /* the pictures stay stills */ }
     panel.scrollTop = scroll;
     return;
@@ -1315,6 +1334,11 @@ function watchPlace(panel) {
   panel.addEventListener('scroll', () => { clearTimeout(_scrollTimer); _scrollTimer = setTimeout(saveScroll, 250); }, { passive: true });
   if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', () => { if (document.hidden) saveScroll(); });
   if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('pagehide', saveScroll);
+}
+
+export function startArrange() {   // Settings starts Arrange mode; there is no start button on the tab
+  _sub = LANDING_SUB; _den = false;
+  _arr.start();
 }
 
 export function showDesk() {

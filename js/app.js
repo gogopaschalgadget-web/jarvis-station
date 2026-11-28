@@ -5,8 +5,9 @@ import { initCasProjects } from './cas-projects.js';
 import { initMissions, showMissions, missionLogStatus, missionLogRecent, mayPublish, gateBox } from './cas-missions.js?v=cas77';
 import { enterMap3d, leaveMap3d, feedMap3d, setMap3dReviewOpener } from './map3d.js';
 import { initCasCard, nearBottom } from './cas-card.js';
+import { settingsRowHtml } from './cas-arrange.js?v=cas126';
 import { initScenes, renderScenesSettings } from './cas-scenes.js?v=cas111';
-import { initDesk, showDesk, deskMissions, preloadDesk, deskProgress, forgetRank, deskPlaceWanted, rememberTab, forgetPlace } from './cas-desk.js?v=cas124';
+import { initDesk, showDesk, deskMissions, preloadDesk, deskProgress, forgetRank, deskPlaceWanted, rememberTab, forgetPlace, startArrange } from './cas-desk.js?v=cas126';
 import { renderThemeSettingsSafe, applyLook, bootLook } from './cas-themes.js?v=cas111';
 import { startTrim, applyTrim } from './cas-trim.js?v=cas104';
 import { stopGallery, galleryEntryNode } from './cas-gallery.js?v=cas117';
@@ -1983,6 +1984,7 @@ function renderSettings() {
       <div class="stat-row"><span class="stat-label">Device</span><span class="stat-value">${esc(getDeviceId().slice(0,8)||'?')}</span></div>
       <div class="stat-row"><span class="stat-label">Build</span><span class="stat-value" id="build-value">${CHECKING}</span></div>
     </div>
+    ${settingsRowHtml()}
     <div class="panel-card" style="cursor:pointer" id="reload-card">
       <div class="panel-card-title" style="color:var(--accent-cyan);text-align:center">Force Refresh</div>
     </div>
@@ -1996,6 +1998,10 @@ function renderSettings() {
   currentBuild(navigator, typeof caches !== 'undefined' ? caches : null).then(name => { const v = document.getElementById('build-value'); if (v) v.textContent = name || UNKNOWN; });
   renderScenesSettings(panel);
   renderThemeSettingsSafe(panel, deskProgress);
+  const goArrange = () => { startArrange(); switchTab('desk'); };
+  const arrangeRow = document.getElementById('arrange-btn');
+  arrangeRow?.addEventListener('click', goArrange);
+  arrangeRow?.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goArrange(); } });
   document.getElementById('reload-card')?.addEventListener('click', () => location.reload());
   document.getElementById('reset-view-btn')?.addEventListener('click', () => { resetView(); switchTab('station'); });
   document.getElementById('unpair-btn')?.addEventListener('click', () => {
