@@ -70,8 +70,32 @@ async function sendTick(body) {
     return { ok: res.ok, status: res.status, json };
   } catch { return { ok: false, status: 0, json: {} }; } finally { clearTimeout(timer); }
 }
-const _sync = makeTickSync((() => { try { return localStorage; } catch { return null; } })(), sendTick);
-if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', () => { try { _sync.flush(); } catch { /* the next load tries again */ } });
+/** One short line under a step: what the server did with his tick. Plain fixed words and whole numbers only, set as text. */
+const _tickNotes = new Map();
+const TICK_KEPT = 'Already saved. Done counts every step.';
+const TICK_NOTE_MS = 6000;
+function tickNote(id, index, text) {
+  const key = id + '|' + index;
+  _tickNotes.set(key, text);
+  drawQuiet();
+  setTimeout(() => { if (_tickNotes.get(key) === text) { _tickNotes.delete(key); drawQuiet(); } }, TICK_NOTE_MS);
+}
+/** The server took a tick: say what it paid, and move the card's tag and the progress numbers by that much now; a rank-up loads the Desk quietly so the rank line is the server's own. */
+function tickPaid(id, index, json) {
+  const gained = json && Number.isInteger(json.xp_gained) && json.xp_gained > 0 ? json.xp_gained : 0;
+  const up = rankUpOf(json);
+  if (gained && _data) {
+    const pv = _data.xp_preview && _data.xp_preview[id];
+    if (pv && Number.isInteger(pv.xp)) pv.xp = Math.max(0, pv.xp - gained);
+    const pr = _data.progress;
+    if (pr && typeof pr.xp === 'number') pr.xp += gained;
+    if (pr && pr.today && typeof pr.today.xp === 'number') pr.today.xp += gained;
+  }
+  tickNote(id, index, ['Saved.', gained ? '+' + gained + ' XP.' : '', up ? 'Rank up: ' + up.name + '.' : ''].filter(Boolean).join(' '));
+  if (up) load(true);
+}
+const _sync = makeTickSync((() => { try { return localStorage; } catch { return null; } })(), sendTick, tickPaid);
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', () => { try { _sync.retryAll(); } catch { /* the next load tries again */ } });
 const _effOpen = new Set();
 let _den = false;
 const _whys = new Map();
@@ -167,7 +191,7 @@ async function answer(id, kind, extra = {}) {
   }
   _whys.delete(id);
   _need.delete(id);
-  if (kind === 'done' || kind === 'choice') _place.clearCard(id); _sync.clearCard(id);   // the card is finished: its ticks and its place are forgotten
+  if (kind === 'done' || kind === 'choice') { _place.clearCard(id); _sync.clearCard(id); }   // the card is finished: its ticks and its place are forgotten
   const undoable = kind === 'choice' || kind === 'done' || kind === 'notnow';
   const xp = kind === 'done' || kind === 'choice' ? xpLine(res.json) : '';
   const up = rankUpOf(res.json);
@@ -325,11 +349,14 @@ function tickBox(cardId, index, li, on) {
   b.append(el('span', 'dk-tick-m', '✓'));
   const paint = v => { b.setAttribute('aria-checked', String(v)); li.classList.toggle('ticked', v); };
   paint(on);
-  b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); const was = _sync.shown(cardId, _place.ticked(cardId)).has(index);
-    const now = !was;
-    _place.setTick(cardId, index, now);   // the tick shows at once and is kept on the phone
-    if (now) _sync.tick(cardId, index).catch(() => {}); else _sync.untick(cardId, index);   // the send is never waited for
-    paint(now);
+  b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation();
+    if (_sync.shown(cardId, _place.ticked(cardId)).has(index)) {
+      if (_sync.untick(cardId, index).kept) { paint(true); tickNote(cardId, index, TICK_KEPT); return; }   // the server holds it (or it was sent): the box never shows empty
+      _place.setTick(cardId, index, false); paint(false); return;   // it never left the phone: clearing it is true
+    }
+    _place.setTick(cardId, index, true);   // the tick shows at once and is kept on the phone
+    _sync.tick(cardId, index).catch(() => {});   // the send is never waited for
+    paint(true);
   });
   return b;
 }
@@ -342,6 +369,8 @@ function stepsList(steps, terms, seen, cardId) {
     const detail = stepDetail(s);
     const li = terms && terms.size ? richText('li', '', p.text, terms) : el('li', '', p.text);
     if (cardId) li.prepend(tickBox(cardId, i, li, ticked.has(i)));
+    const note = cardId ? _tickNotes.get(cardId + '|' + i) : '';
+    if (note) li.append(el('small', 'dk-tickline', note));
     if (detail.length) {
       const d = el('details', 'dk-sd');
       d.append(el('summary', '', 'Details'));
@@ -831,7 +860,8 @@ function card(item, n, ctx) {
   const eff = normalizeEffort(item);
   const promise = previewOf(_data, item.id);
   if (eff || promise) {
-    const tag = button('dk-eff' + (_effOpen.has(item.id) ? ' on' : ''), promiseTag(eff, promise, ruleOf(_data)), () => { if (_effOpen.has(item.id)) _effOpen.delete(item.id); else _effOpen.add(item.id); draw(); });
+    const choices = !!(item.choices && item.choices.length);
+    const tag = button('dk-eff' + (_effOpen.has(item.id) ? ' on' : ''), promiseTag(eff, promise, ruleOf(_data), choices), () => { if (_effOpen.has(item.id)) _effOpen.delete(item.id); else _effOpen.add(item.id); draw(); });
     tag.setAttribute('aria-expanded', _effOpen.has(item.id) ? 'true' : 'false');
     tag.title = 'Tap to see how this is worked out';
     top.append(tag);
@@ -840,7 +870,7 @@ function card(item, n, ctx) {
   top.append(titleNode(item));
   const pl = pictureLine(promise);
   if (pl) top.append(el('span', 'dk-reward', pl));
-  if ((eff || promise) && _effOpen.has(item.id)) top.append(el('p', 'dk-effwhy', whyLine(eff, promise) || 'No reason was given for this size.'));
+  if ((eff || promise) && _effOpen.has(item.id)) top.append(el('p', 'dk-effwhy', whyLine(eff, promise, !!(item.choices && item.choices.length)) || 'No reason was given for this size.'));
   const marks = el('div', 'dk-marks');
   if (ctx.mine) { marks.append(el('span', 'dk-mark', 'Your order')); marks.append(button('dk-rel', 'Release', () => release(item.id))); }
   if (ctx.stuckNow && ctx.stuckNow.status && ctx.stuckNow.status.working) marks.append(el('span', 'dk-mark warn', 'Cas is working on it'));

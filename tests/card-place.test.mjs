@@ -115,7 +115,7 @@ test('the Desk and the app use it: tick boxes on steps, his own tap sets the pla
   assert.match(desk, /closest\('button, a, input, textarea'\)/, 'a tap on a button in the card top is not an open or close');
   assert.match(desk, /document\.addEventListener\('visibilitychange', \(\) => \{ if \(document\.hidden\) saveScroll\(\); \}\)/);
   assert.match(desk, /window\.addEventListener\('pagehide', saveScroll\)/);
-  assert.match(desk, /if \(kind === 'done' \|\| kind === 'choice'\) _place\.clearCard\(id\)/);
+  assert.match(desk, /if \(kind === 'done' \|\| kind === 'choice'\) \{ _place\.clearCard\(id\); _sync\.clearCard\(id\); \}/);
   assert.match(desk, /const open = data\.feed\.items\.filter\(i => i && i\.status === 'open'\)\.map\(i => String\(i\.id\)\); _place\.prune\(open\);/);
   assert.match(desk, /restorePlace\(\)/);
   assert.match(desk, /watchPlace\(panel\)/);

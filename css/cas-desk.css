@@ -502,6 +502,7 @@ html[data-mode="professional"] .cr-tile, html[data-mode="professional"] .dk-rewa
 .dk-steps li { min-height: 44px; }
 .dk-steps li::after { content: ""; display: table; clear: both; }
 .dk-steps li.ticked { text-decoration: line-through; text-decoration-thickness: 1px; }
+.dk-steps li .dk-tickline { display: inline-block; margin-left: 6px; font: 700 12px var(--dk-ui); color: #24401a; text-decoration: none; }
 .dk-tick { float: left; position: relative; box-sizing: border-box; width: 44px; height: 44px; min-height: 44px; margin: 0 6px 0 0; padding: 0; border: 0; background: transparent; cursor: pointer; }
 .dk-tick::before { content: ''; position: absolute; left: 10px; top: 10px; width: 24px; height: 24px; box-sizing: border-box; border: 2px solid #4a3010; border-radius: 6px; background: #f6e8c0; }
 .dk-tick[aria-checked="true"]::before { background: #d6e8bd; border-color: #24401a; }

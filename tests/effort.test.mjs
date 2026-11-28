@@ -54,7 +54,7 @@ test('XP is promised only when the server says the rule is effort; otherwise the
   assert.equal(ruleOf({ progress: { xp_rule: 'flat' } }), 'flat');
   for (const bad of [null, {}, { progress: {} }, { progress: { xp_rule: 'EFFORT' } }, { progress: { xp_rule: 1 } }]) assert.equal(ruleOf(bad), null);
   const desk = readFileSync(new URL('../js/cas-desk.js', import.meta.url), 'utf8');
-  assert.match(desk, /promiseTag\(eff, promise, ruleOf\(_data\)\)/);
+  assert.match(desk, /promiseTag\(eff, promise, ruleOf\(_data\), choices\)/);
 });
 
 test('the earned chip also reads rows of done_since_last_look', () => {

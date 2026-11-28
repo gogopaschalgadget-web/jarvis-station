@@ -40,8 +40,9 @@ export function previewOf(data, id) {
 
 /** The tag on an open card. With a server promise it is exactly that: "up to 175 XP" under the old rule (a card pays for its steps and bonuses), "60 XP" under flat,
  *  "L · 100 XP" under the effort rule (the size is what pays). Without one it is the plain size, as before. */
-export function promiseTag(e, p, rule) {
+export function promiseTag(e, p, rule, hasChoices = false) {
   if (!p) return effortTag(e, rule);
+  if (hasChoices && p.rule === 'old' && !p.upTo) return 'Decision bonus only';   // a card with choices has no Done button: a tapped choice does not pay the steps
   const xp = `${p.upTo ? 'up to ' : ''}${p.xp} XP`;
   return p.rule === 'effort' && e ? `${e.label} · ${xp}` : xp;
 }
@@ -50,9 +51,10 @@ export function promiseTag(e, p, rule) {
 export const pictureLine = p => (p ? `Picture: ${PICTURES[p.picture]}` : '');
 
 /** What the tap on the tag explains: the card's size reason when it has one, else how the live rule pays. */
-export function whyLine(e, p) {
+export function whyLine(e, p, hasChoices = false) {
   if (e && e.reason && (!p || p.rule === 'effort')) return e.reason;
   if (!p) return e && e.reason ? e.reason : '';
+  if (p.rule === 'old' && !p.upTo && hasChoices) return 'Tapping a choice pays only the decision bonus, if this card has one. It does not pay the steps.' + (e && e.reason ? ' Size ' + e.label + ': ' + e.reason : '');
   if (p.rule === 'old' && !p.upTo) return 'Tapping Done pays all of it, whether or not every step is ticked.' + (e && e.reason ? ' Size ' + e.label + ': ' + e.reason : '');
   if (p.rule === 'old') return 'Today a card pays for its steps, plus extra for a decision, for finishing it and for a revenue card. Finishing every step pays the most.' + (e && e.reason ? ' Size ' + e.label + ': ' + e.reason : '');
   if (p.rule === 'flat') return 'Every finished card pays the same.';
@@ -67,12 +69,10 @@ export function earnedTag(row) {
   return e ? `${e.label} · ${n} XP earned` : `${n} XP earned`;
 }
 
-const TAP_FIELDS = ['steps_done_by_tap', 'steps_auto_done'];
 /** A done-log row's count of steps the Done tap marked done for him, in plain words; '' when the row carries no count or it is 0. */
 export function doneTapLine(row) {
   if (!row || typeof row !== 'object') return '';
-  const f = TAP_FIELDS.find(k => own(row, k));
-  const n = f ? row[f] : null;
+  const n = own(row, 'steps_done_by_tap') ? row.steps_done_by_tap : null;
   if (!Number.isInteger(n) || n <= 0 || n > 200) return '';
   return `${n} step${n === 1 ? '' : 's'} marked done by the Done tap`;
 }

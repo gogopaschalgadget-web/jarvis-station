@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { makeTickSync, cleanTickState, permanentRefusal, serverTicks, TICK_KEY, MAX_TRIES, TICK_TIMEOUT_MS, DONE_WAIT_MS } from '../js/cas-ticks.js';
+import { makeTickSync, cleanTickState, permanentRefusal, retryLaterRefusal, serverTicks, TICK_KEY, MAX_TRIES, TICK_TIMEOUT_MS, DONE_WAIT_MS } from '../js/cas-ticks.js';
 import { doneTapLine, whyLine, promiseTag } from '../js/cas-effort.js';
 
 const read = p => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
@@ -28,27 +28,51 @@ test('the tick is queued on the phone before it is sent, so a closed app keeps i
   assert.deepEqual(JSON.parse(st.m[TICK_KEY]).q, {});
 });
 
-test('untick sends nothing (the server has no untick), drops a tick still waiting, and the phone remembers it', async () => {
+test('untick sends nothing (the server has no untick), clears a tick that never left the phone, and the phone remembers it', async () => {
   const st = memStorage(); const { sent, send } = rig(() => fail(0));
   const s = makeTickSync(st, send);
-  await s.tick('c', 1);
+  s.reconcile({}, [{ id: 'c', ticks: [1] }]);   // a tick only the phone holds, found on open: waiting, never sent
   assert.deepEqual([...s.queued('c')], [1]);
-  s.untick('c', 1);
+  assert.deepEqual(s.untick('c', 1), { kept: false });
   assert.equal(s.queued('c').size, 0);
-  assert.equal(sent.length, 1, 'no send for the untick');
+  assert.equal(sent.length, 0, 'no send for the untick');
   await s.flush();
-  assert.equal(sent.length, 1, 'the unticked step is never sent later');
+  assert.equal(sent.length, 0, 'the unticked step is never sent later');
   assert.equal(s.shown('c', new Set()).has(1), false);
 });
 
-test('an untick of a step the server already holds stays unticked on the phone after a new Desk read', () => {
+test('an untick of a tick that was sent, is in the air, or is held by the server is refused: the box stays ticked and nothing is sent', async () => {
+  const st = memStorage(); let release; const gate = new Promise(r => { release = r; });
+  const sent = []; const s = makeTickSync(st, async b => { sent.push(b); if (b.index === 5) await gate; return b.index === 6 ? fail(0) : ok([b.index]); });
+  const air = s.tick('c', 5);                              // in the air
+  assert.deepEqual(s.untick('c', 5), { kept: true });
+  release(); await air;
+  assert.deepEqual(s.untick('c', 5), { kept: true }, 'the server paid it');
+  assert.deepEqual([...s.shown('c', new Set([5]))], [5]);
+  await s.tick('c', 6);                                    // sent, no answer: the server may hold it
+  assert.deepEqual(s.untick('c', 6), { kept: true });
+  assert.deepEqual([...s.shown('c', new Set([5, 6]))], [5, 6]);
+  s.reconcile({ d: [0] }, [{ id: 'd', ticks: [] }]);      // the Desk read says the server holds d:0
+  assert.deepEqual(s.untick('d', 0), { kept: true });
+  assert.deepEqual([...s.shown('d', new Set())], [0]);
+  assert.equal(sent.length, 2, 'no send for any untick');
+  assert.equal(JSON.parse(st.m[TICK_KEY]).un.c, undefined, 'no untick is remembered for a kept tick');
+});
+
+test('the phone never shows a step unticked that the server holds, even with an old untick mark', () => {
+  const s = makeTickSync(memStorage({ [TICK_KEY]: JSON.stringify({ v: 1, q: {}, un: { c: [1] }, s: [] }) }), rig().send);
+  s.reconcile({ c: [0, 1] }, [{ id: 'c', ticks: [] }]);
+  assert.deepEqual([...s.shown('c', new Set())], [0, 1]);
+});
+
+test('an untick of a step only the phone held stays unticked after a new Desk read', () => {
   const s = makeTickSync(memStorage(), rig().send);
-  const cards = [{ id: 'c', ticks: [] }];
+  const cards = [{ id: 'c', ticks: [0, 2] }];
   s.reconcile({ c: [0, 1] }, cards);
-  assert.deepEqual([...s.shown('c', new Set())].sort(), [0, 1]);
-  s.untick('c', 1);
+  assert.deepEqual([...s.shown('c', new Set([0, 2]))].sort(), [0, 1, 2]);
+  s.untick('c', 2);
   s.reconcile({ c: [0, 1] }, cards);
-  assert.deepEqual([...s.shown('c', new Set())], [0]);
+  assert.deepEqual([...s.shown('c', new Set([0]))].sort(), [0, 1]);
 });
 
 test('offline: the tick stays shown and queued; three tries at most per load, then no more until the app is opened again', async () => {
@@ -149,11 +173,11 @@ test('Done sends the waiting ticks of that card first when it can, so the server
 
 test('finishing a card clears its queue and unticks; pruning drops cards that are not open', async () => {
   const st = memStorage(); const s = makeTickSync(st, async () => fail(0));
-  await s.tick('a', 0); await s.tick('b', 1); s.untick('b', 2);
+  s.reconcile({}, [{ id: 'a', ticks: [0] }, { id: 'b', ticks: [1] }]); s.untick('b', 2);
   s.clearCard('a');
-  assert.deepEqual(JSON.parse(st.m[TICK_KEY]), { v: 1, q: { b: [1] }, un: { b: [2] } });
+  assert.deepEqual(JSON.parse(st.m[TICK_KEY]), { v: 1, q: { b: [1] }, un: { b: [2] }, s: [['b', 1]] });
   s.prune(['zzz']);
-  assert.deepEqual(JSON.parse(st.m[TICK_KEY]), { v: 1, q: {}, un: {} });
+  assert.deepEqual(JSON.parse(st.m[TICK_KEY]), { v: 1, q: {}, un: {}, s: [] });
 });
 
 test('sign-out clears the queue and the memory; a send still in the air changes nothing when it lands', async () => {
@@ -171,11 +195,11 @@ test('nothing secret is stored: only card ids and step numbers, checked on read,
   const st = memStorage(); const { send, sent } = rig(() => fail(0));
   const s = makeTickSync(st, send);
   await s.tick('card-9', 7);
-  assert.deepEqual(JSON.parse(st.m[TICK_KEY]), { v: 1, q: { 'card-9': [7] }, un: {} });
+  assert.deepEqual(JSON.parse(st.m[TICK_KEY]), { v: 1, q: { 'card-9': [7] }, un: {}, s: [['card-9', 7]] });
   assert.deepEqual(Object.keys(sent[0]).sort(), ['id', 'index']);
   const dirty = cleanTickState({ v: 1, q: { 'ok-1': [1, 1, 2, -1, 'x', 99], '<b>bad</b>': [1], tok: 'abc' }, un: [1], token: 'secret' });
-  assert.deepEqual(dirty, { v: 1, q: { 'ok-1': [1, 2] }, un: {} });
-  for (const bad of [null, 5, 'x', [], { v: 2 }]) assert.deepEqual(cleanTickState(bad), { v: 1, q: {}, un: {} });
+  assert.deepEqual(dirty, { v: 1, q: { 'ok-1': [1, 2] }, un: {}, s: [] });
+  for (const bad of [null, 5, 'x', [], { v: 2 }]) assert.deepEqual(cleanTickState(bad), { v: 1, q: {}, un: {}, s: [] });
   assert.doesNotMatch(read('js/cas-ticks.js'), /getToken|Authorization|Bearer/);
 });
 
@@ -194,13 +218,16 @@ test('the Desk wiring: every tick and untick goes through the sync, the send has
   assert.match(desk, /\/api\/station\/desk\/step/);
   assert.match(desk, /new AbortController\(\)/);
   assert.match(desk, /setTimeout\(\(\) => \{ try \{ if \(ctl\) ctl\.abort\(\)/);
-  assert.match(desk, /_place\.setTick\(cardId, index, now\);/);
-  assert.match(desk, /if \(now\) _sync\.tick\(cardId, index\)\.catch\(\(\) => \{\}\); else _sync\.untick\(cardId, index\);/);
+  assert.match(desk, /_place\.setTick\(cardId, index, true\);/);
+  assert.match(desk, /_sync\.tick\(cardId, index\)\.catch\(\(\) => \{\}\);/);
+  assert.match(desk, /if \(_sync\.untick\(cardId, index\)\.kept\) \{ paint\(true\); tickNote\(cardId, index, TICK_KEPT\); return; \}/);
+  assert.match(desk, /_place\.setTick\(cardId, index, false\); paint\(false\); return;/);
+  assert.match(desk, /_sync\.retryAll\(\)/);
   assert.match(desk, /if \(kind === 'done'\) \{ try \{ await _sync\.settle\(id\); \} catch/);
   assert.match(desk, /_place\.clearCard\(id\); _sync\.clearCard\(id\);/);
   assert.match(desk, /_sync\.prune\(open\); syncTicks\(data\);/);
   assert.match(desk, /_sync\.reconcile\(data\.steps_done, cards\);/);
-  assert.match(desk, /window\.addEventListener\('online', \(\) => \{ try \{ _sync\.flush\(\);/);
+  assert.match(desk, /window\.addEventListener\('online', \(\) => \{ try \{ _sync\.retryAll\(\);/);
   assert.match(desk, /try \{ _sync\.forget\(\); \}/);
   assert.match(app, /try \{ forgetPlace\(\); \}/, 'sign-out calls forgetPlace, which also forgets the ticks');
   assert.ok(sw.includes("'js/cas-ticks.js'"), 'the new module is in the offline list');
@@ -219,10 +246,102 @@ test('the tag follows the server: "up to N XP" only while the server says up_to,
 test('the Done log says how many steps the Done tap marked done, only when the row carries a count', () => {
   assert.equal(doneTapLine({ steps_done_by_tap: 3 }), '3 steps marked done by the Done tap');
   assert.equal(doneTapLine({ steps_done_by_tap: 1 }), '1 step marked done by the Done tap');
-  assert.equal(doneTapLine({ steps_auto_done: 2 }), '2 steps marked done by the Done tap');
+  assert.equal(doneTapLine({ steps_auto_done: 2 }), '', 'the guessed name is gone: only steps_done_by_tap counts');
   for (const row of [{}, null, undefined, { steps_done_by_tap: 0 }, { steps_done_by_tap: -1 }, { steps_done_by_tap: '3' }, { steps_done_by_tap: 2.5 }, { steps_done_by_tap: 9999 }, { xp_earned: 60 }]) assert.equal(doneTapLine(row), '', JSON.stringify(row));
   const desk = read('js/cas-desk.js'); const css = read('css/cas-desk.css');
   assert.match(desk, /tap: doneTapLine\(d\)/);
   assert.match(desk, /if \(d\.tap\) row\.append\(el\('small', 'dk-taplog', d\.tap\)\)/);
   assert.match(css, /\.dk-donerow \.dk-taplog \{ text-transform: none; \}/);
+});
+
+test('MUST 1: only Done and a tapped choice clear the card ticks; Not today, Stuck, Unstuck, Undo and Change answer leave them alone', () => {
+  const desk = read('js/cas-desk.js').replace(/\r/g, '');
+  assert.match(desk, /if \(kind === 'done' \|\| kind === 'choice'\) \{ _place\.clearCard\(id\); _sync\.clearCard\(id\); \}/);
+  const lines = desk.split('\n').filter(l => l.includes('_sync.clearCard(id)'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^\s*if \(kind === 'done' \|\| kind === 'choice'\) \{/, 'the call sits inside the braces of the done-or-choice test');
+  const body = desk.slice(desk.indexOf('async function answer('), desk.indexOf('const _holdWhy'));
+  assert.doesNotMatch(body.replace(/if \(kind === 'done' \|\| kind === 'choice'\) \{[^}]*\}/, ''), /clearCard/, 'no other clearCard in answer()');
+});
+
+test('SHOULD 3: the step answer is used: onPaid gets xp_gained and rank_up, and the Desk moves the tag and the progress numbers', async () => {
+  const seen = []; const s = makeTickSync(memStorage(), async () => ({ ok: true, status: 200, json: { ok: true, steps_done: [0], xp_gained: 12, rank_up: { to: 'Corporal', index: 2 } } }), (id, i, json) => seen.push([id, i, json.xp_gained, json.rank_up.to]));
+  await s.tick('c', 0);
+  assert.deepEqual(seen, [['c', 0, 12, 'Corporal']]);
+  await s.tick('c', 0); await s.flush();
+  assert.equal(seen.length, 2, 'every accepted send is reported; the Desk shows what the server said it paid');
+  const bad = makeTickSync(memStorage(), rig().send, () => { throw new Error('screen fault'); });
+  assert.equal(await bad.tick('c', 1), true, 'a fault in the line on screen never undoes the tick');
+  const desk = read('js/cas-desk.js').replace(/\r/g, '');
+  assert.match(desk, /function tickPaid\(id, index, json\)/);
+  assert.match(desk, /pv\.xp = Math\.max\(0, pv\.xp - gained\)/);
+  assert.match(desk, /pr\.xp \+= gained/);
+  assert.match(desk, /\['Saved\.', gained \? '\+' \+ gained \+ ' XP\.' : '', up \? 'Rank up: ' \+ up\.name \+ '\.' : ''\]/);
+  assert.match(desk, /if \(up\) load\(true\);/);
+  assert.match(desk, /makeTickSync\([^\n]*sendTick, tickPaid\)/);
+  assert.match(desk, /li\.append\(el\('small', 'dk-tickline', note\)\)/, 'set as text, never as markup');
+  assert.doesNotMatch(desk.slice(desk.indexOf('function tickPaid'), desk.indexOf('const _sync')), /innerHTML|insertAdjacentHTML/);
+});
+
+test('SHOULD 4: a card with choices never says Tapping Done pays all of it; a tapped choice pays only the decision bonus', () => {
+  const p = { xp: 60, upTo: false, rule: 'old', picture: 'common' };
+  assert.doesNotMatch(whyLine(null, p, true), /Tapping Done/);
+  assert.match(whyLine(null, p, true), /Tapping a choice pays only the decision bonus/);
+  assert.match(whyLine(null, p, false), /Tapping Done pays all of it/, 'a card with a Done button keeps its sentence');
+  assert.equal(promiseTag(null, p, 'old', true), 'Decision bonus only');
+  assert.equal(promiseTag(null, p, 'old', false), '60 XP');
+  assert.equal(promiseTag(null, { ...p, upTo: true }, 'old', true), 'up to 60 XP', 'before the server half the old tag and text are unchanged');
+  assert.match(whyLine(null, { ...p, upTo: true }, true), /Finishing every step pays the most/);
+  assert.equal(promiseTag(null, { ...p, rule: 'flat' }, 'flat', true), '60 XP', 'flat and effort pay the full amount on a choice tap');
+});
+
+test('SHOULD 5: waiting ticks go out in the order he ticked them, one at a time', async () => {
+  const st = memStorage(); let up = false; let live = 0; let most = 0; const okOrder = [];
+  const s = makeTickSync(st, async b => { live++; most = Math.max(most, live); await Promise.resolve(); live--; if (!up) return fail(0); okOrder.push(b.id + ':' + b.index); return ok([b.index]); });
+  await s.tick('c', 3); await s.tick('c', 1); await s.tick('d', 0); await s.tick('c', 2);
+  assert.deepEqual(JSON.parse(st.m[TICK_KEY]).s, [['c', 3], ['c', 1], ['d', 0], ['c', 2]], 'the order is stored, not sorted');
+  up = true; await s.retryAll();
+  assert.deepEqual(okOrder, ['c:3', 'c:1', 'd:0', 'c:2']);
+  assert.equal(most, 1, 'never two sends at once');
+  assert.equal(s.queued('c').size + s.queued('d').size, 0);
+});
+
+test('SHOULD 5: a failure that may pass stops the pass, so a later tick never goes ahead of an earlier one', async () => {
+  const sent = []; const s = makeTickSync(memStorage(), async b => { sent.push(b.index); return fail(503); });
+  s.reconcile({}, [{ id: 'c', ticks: [4, 2] }]);
+  await s.flush();
+  assert.equal(sent.length, 1, 'only the first is tried while it keeps failing');
+});
+
+test('SHOULD 6: "rewards are not available right now, try the step again later" keeps the tick waiting; a real refusal drops it', async () => {
+  const later = { detail: 'rewards are not available right now, try the step again later' };
+  assert.equal(retryLaterRefusal(422, later), true);
+  assert.equal(permanentRefusal(422, later), false);
+  assert.equal(permanentRefusal(422, { detail: 'that card is not open' }), true);
+  assert.equal(permanentRefusal(422, { detail: 'this card has no such step' }), true);
+  assert.equal(permanentRefusal(422), true, 'a 422 with no words is a refusal, as before');
+  assert.equal(retryLaterRefusal(500, later), false);
+  let mode = 'later';
+  const s = makeTickSync(memStorage(), async b => (mode === 'later' ? { ok: false, status: 422, json: later } : ok([b.index])));
+  await s.tick('c', 0);
+  assert.deepEqual([...s.queued('c')], [0], 'still waiting');
+  mode = 'fine'; await s.flush();
+  assert.equal(s.queued('c').size, 0, 'sent once the server could take it');
+  const stuck = makeTickSync(memStorage(), async () => ({ ok: false, status: 422, json: later }));
+  await stuck.tick('c', 0); for (let n = 0; n < 6; n++) await stuck.flush();
+  assert.equal(stuck.triesFor('c', 0), MAX_TRIES, 'the limit per load still holds');
+  assert.deepEqual([...stuck.queued('c')], [0], 'and it stays waiting for the next load');
+  const real = makeTickSync(memStorage(), async () => ({ ok: false, status: 422, json: { detail: 'that card is not open' } }));
+  await real.tick('c', 0);
+  assert.equal(real.queued('c').size, 0);
+});
+
+test('the online event gives waiting ticks a fresh set of tries', async () => {
+  let up = false; const sent = []; const s = makeTickSync(memStorage(), async b => { sent.push(b.index); return up ? ok([b.index]) : fail(0); });
+  s.reconcile({}, [{ id: 'c', ticks: [0] }]);
+  for (let n = 0; n < 4; n++) await s.flush();
+  assert.equal(sent.length, MAX_TRIES);
+  up = true; await s.retryAll();
+  assert.equal(s.queued('c').size, 0);
+  assert.equal(sent.length, MAX_TRIES + 1);
 });
