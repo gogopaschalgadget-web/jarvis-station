@@ -138,14 +138,16 @@ export function makeTickSync(storage, send, onPaid) {
       going.add(key);
       return drain().then(() => { going.delete(key); return sentOk.has(key); });
     },
-    /** He unticked. The server cannot take a tick back, so a tick the server holds, or that was sent or is in the air, stays ticked: { kept: true } and nothing changes.
+    /** He unticked. The server cannot take a tick back, so a tick that is not plainly still only on the phone stays ticked: { kept: true, why }.
+     *  why is 'saved' (a server answer accepted it, or a Desk read says the server holds it), 'air' (its send is going now) or 'waiting' (sent, no accepted answer yet, will be sent again).
      *  A tick that never left the phone is cleared (and the phone remembers it): { kept: false }. */
     untick(id, i) {
       if (!okStep(id, i)) return { kept: false };
       load();
       const key = keyOf(id, i);
-      const held = (server.get(id) || new Set()).has(i) || sentOk.has(key) || going.has(key) || inflight.has(key) || (attempted.has(key) && !dead.has(key));
-      if (held) return { kept: true };
+      if ((server.get(id) || new Set()).has(i) || sentOk.has(key)) return { kept: true, why: 'saved' };
+      if (going.has(key) || inflight.has(key)) return { kept: true, why: 'air' };
+      if (attempted.has(key) && !dead.has(key)) return { kept: true, why: 'waiting' };
       qdrop(id, i); put(mem.un, id, i); save();
       return { kept: false };
     },
@@ -158,18 +160,23 @@ export function makeTickSync(storage, send, onPaid) {
       return s;
     },
     /** A Desk read arrived: take the server's state, and queue the ticks this phone holds that the server does not (ticks made before they were sent, or by an older build).
-     *  cards: [{ id, ticks }] for the open cards with steps, ticks being the numbers this phone holds. Only when the read carries `steps_done` at all. */
+     *  A step the server accepted during this load counts as held even when this read began before it landed, so it is never sent twice.
+     *  cards: [{ id, ticks }] for the open cards with steps, ticks being the numbers this phone holds. Only when the read carries `steps_done` at all.
+     *  Answers the steps he unticked here that the server turns out to hold: [[card id, step number], ...], so the screen can say why the box ticked again. */
     reconcile(stepsDone, cards) {
-      if (!stepsDone || typeof stepsDone !== 'object' || Array.isArray(stepsDone)) return;
+      if (!stepsDone || typeof stepsDone !== 'object' || Array.isArray(stepsDone)) return [];
       load();
       server.clear();
+      const flipped = [];
       for (const c of cards || []) {
         const held = serverTicks(stepsDone, c.id);
+        for (const k of sentOk) { const at = k.lastIndexOf('|'); if (k.slice(0, at) === c.id) held.add(Number(k.slice(at + 1))); }
         server.set(c.id, held);
-        held.forEach(n => qdrop(c.id, n));   // the server has it: nothing left to send
+        held.forEach(n => { qdrop(c.id, n); if (has(mem.un, c.id, n)) { drop(mem.un, c.id, n); flipped.push([c.id, n]); } });   // the server has it: nothing left to send
         for (const n of c.ticks || []) if (!held.has(n) && !has(mem.un, c.id, n) && okStep(c.id, n)) qput(c.id, n);
       }
       save();
+      return flipped;
     },
     /** Ticks held on the phone for a card, not yet confirmed. */
     queued(id) { return new Set(load().q[id] || []); },

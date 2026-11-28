@@ -72,7 +72,7 @@ async function sendTick(body) {
 }
 /** One short line under a step: what the server did with his tick. Plain fixed words and whole numbers only, set as text. */
 const _tickNotes = new Map();
-const TICK_KEPT = 'Already saved. Done counts every step.';
+const TICK_KEPT = { saved: 'Already saved. Done counts every step.', air: 'Saving now. Done counts every step.', waiting: 'Waiting to save. It will be sent when you are back online.' };
 const TICK_NOTE_MS = 6000;
 function tickNote(id, index, text) {
   const key = id + '|' + index;
@@ -84,7 +84,8 @@ function tickNote(id, index, text) {
 function tickPaid(id, index, json) {
   const gained = json && Number.isInteger(json.xp_gained) && json.xp_gained > 0 ? json.xp_gained : 0;
   const up = rankUpOf(json);
-  if (gained && _data) {
+  const open = !!(_data && _data.feed && Array.isArray(_data.feed.items) && _data.feed.items.some(i => i && String(i.id) === String(id) && i.status === 'open'));
+  if (gained && _data && open) {   // a card Done has already closed was counted by Done's own reload
     const pv = _data.xp_preview && _data.xp_preview[id];
     if (pv && Number.isInteger(pv.xp)) pv.xp = Math.max(0, pv.xp - gained);
     const pr = _data.progress;
@@ -351,7 +352,8 @@ function tickBox(cardId, index, li, on) {
   paint(on);
   b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation();
     if (_sync.shown(cardId, _place.ticked(cardId)).has(index)) {
-      if (_sync.untick(cardId, index).kept) { paint(true); tickNote(cardId, index, TICK_KEPT); return; }   // the server holds it (or it was sent): the box never shows empty
+      const u = _sync.untick(cardId, index);
+      if (u.kept) { paint(true); tickNote(cardId, index, TICK_KEPT[u.why] || TICK_KEPT.waiting); return; }   // the server holds it, or it is in the air or waiting to be saved: the box never shows empty
       _place.setTick(cardId, index, false); paint(false); return;   // it never left the phone: clearing it is true
     }
     _place.setTick(cardId, index, true);   // the tick shows at once and is kept on the phone
@@ -1210,7 +1212,7 @@ function load(force) {
 /** The server's ticks come in beside the ones this phone holds; ticks only this phone holds are queued to go; then the queue gets its tries. Never throws. */
 function syncTicks(data) {
   const cards = data.feed.items.filter(i => i && i.status === 'open' && Array.isArray(i.steps) && i.steps.length).map(i => ({ id: String(i.id), ticks: [..._place.ticked(String(i.id))] }));
-  _sync.reconcile(data.steps_done, cards);
+  _sync.reconcile(data.steps_done, cards).forEach(([id, n]) => tickNote(id, n, TICK_KEPT.saved));   // he unticked it here, but the server had it: say so
   if (data.steps_done && typeof data.steps_done === 'object') {
     cards.forEach(c => { const have = _place.ticked(c.id); _sync.shown(c.id, have).forEach(n => { if (!have.has(n)) _place.setTick(c.id, n, true); }); });
   }

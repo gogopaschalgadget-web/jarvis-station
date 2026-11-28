@@ -45,15 +45,15 @@ test('an untick of a tick that was sent, is in the air, or is held by the server
   const st = memStorage(); let release; const gate = new Promise(r => { release = r; });
   const sent = []; const s = makeTickSync(st, async b => { sent.push(b); if (b.index === 5) await gate; return b.index === 6 ? fail(0) : ok([b.index]); });
   const air = s.tick('c', 5);                              // in the air
-  assert.deepEqual(s.untick('c', 5), { kept: true });
+  assert.deepEqual(s.untick('c', 5), { kept: true, why: 'air' });
   release(); await air;
-  assert.deepEqual(s.untick('c', 5), { kept: true }, 'the server paid it');
+  assert.deepEqual(s.untick('c', 5), { kept: true, why: 'saved' }, 'the server paid it');
   assert.deepEqual([...s.shown('c', new Set([5]))], [5]);
   await s.tick('c', 6);                                    // sent, no answer: the server may hold it
-  assert.deepEqual(s.untick('c', 6), { kept: true });
+  assert.deepEqual(s.untick('c', 6), { kept: true, why: 'waiting' });
   assert.deepEqual([...s.shown('c', new Set([5, 6]))], [5, 6]);
   s.reconcile({ d: [0] }, [{ id: 'd', ticks: [] }]);      // the Desk read says the server holds d:0
-  assert.deepEqual(s.untick('d', 0), { kept: true });
+  assert.deepEqual(s.untick('d', 0), { kept: true, why: 'saved' });
   assert.deepEqual([...s.shown('d', new Set())], [0]);
   assert.equal(sent.length, 2, 'no send for any untick');
   assert.equal(JSON.parse(st.m[TICK_KEY]).un.c, undefined, 'no untick is remembered for a kept tick');
@@ -220,13 +220,13 @@ test('the Desk wiring: every tick and untick goes through the sync, the send has
   assert.match(desk, /setTimeout\(\(\) => \{ try \{ if \(ctl\) ctl\.abort\(\)/);
   assert.match(desk, /_place\.setTick\(cardId, index, true\);/);
   assert.match(desk, /_sync\.tick\(cardId, index\)\.catch\(\(\) => \{\}\);/);
-  assert.match(desk, /if \(_sync\.untick\(cardId, index\)\.kept\) \{ paint\(true\); tickNote\(cardId, index, TICK_KEPT\); return; \}/);
+  assert.match(desk, /if \(u\.kept\) \{ paint\(true\); tickNote\(cardId, index, TICK_KEPT\[u\.why\] \|\| TICK_KEPT\.waiting\); return; \}/);
   assert.match(desk, /_place\.setTick\(cardId, index, false\); paint\(false\); return;/);
   assert.match(desk, /_sync\.retryAll\(\)/);
   assert.match(desk, /if \(kind === 'done'\) \{ try \{ await _sync\.settle\(id\); \} catch/);
   assert.match(desk, /_place\.clearCard\(id\); _sync\.clearCard\(id\);/);
   assert.match(desk, /_sync\.prune\(open\); syncTicks\(data\);/);
-  assert.match(desk, /_sync\.reconcile\(data\.steps_done, cards\);/);
+  assert.match(desk, /_sync\.reconcile\(data\.steps_done, cards\)\.forEach/);
   assert.match(desk, /window\.addEventListener\('online', \(\) => \{ try \{ _sync\.retryAll\(\);/);
   assert.match(desk, /try \{ _sync\.forget\(\); \}/);
   assert.match(app, /try \{ forgetPlace\(\); \}/, 'sign-out calls forgetPlace, which also forgets the ticks');
@@ -356,4 +356,58 @@ test('choice cards: answered_by_choice true shows the server number as what a ch
   for (const p of [absent, no, yes]) assert.doesNotMatch(whyLine(null, p, true), /Tapping Done/);
   assert.equal(promiseTag(null, no, 'old', false), '5 XP');
   assert.match(whyLine(null, no, false), /Tapping Done pays all of it/);
+});
+
+test('FIX 1: "Already saved" is only said after a server answer accepted the step; in the air and waiting have their own true lines, and none shows the box empty', async () => {
+  let up = false; const s = makeTickSync(memStorage(), async b => (up ? ok([b.index]) : fail(0)));
+  await s.tick('c', 0);                                   // offline: sent, no accepted answer
+  const off = s.untick('c', 0);
+  assert.deepEqual(off, { kept: true, why: 'waiting' }, 'waiting on the phone is not "saved"');
+  assert.equal(s.shown('c', new Set([0])).has(0), true);
+  up = true; await s.retryAll();
+  assert.deepEqual(s.untick('c', 0), { kept: true, why: 'saved' }, 'only now has a server answer accepted it');
+  const desk = read('js/cas-desk.js');
+  assert.match(desk, /saved: 'Already saved\. Done counts every step\.'/);
+  assert.match(desk, /waiting: 'Waiting to save\. It will be sent when you are back online\.'/);
+  assert.match(desk, /air: 'Saving now\. Done counts every step\.'/);
+  assert.doesNotMatch(desk.slice(desk.indexOf('function tickBox'), desk.indexOf('function stepsList')), /TICK_KEPT\.saved/, 'the untick tap never claims saved by itself');
+});
+
+test('FIX 2: a Desk read that began before a tick landed does not send it again, and the server tick still shows', async () => {
+  const seen = []; const { sent, send } = rig(b => ({ ok: true, status: 200, json: { ok: true, steps_done: [b.index], xp_gained: 10 } }));
+  const s = makeTickSync(memStorage(), send, (id, i, j) => seen.push(j.xp_gained));
+  await s.tick('c', 0);
+  const flipped = s.reconcile({ c: [] }, [{ id: 'c', ticks: [0] }]);   // the stale read: the server list does not have it yet
+  assert.deepEqual(flipped, []);
+  assert.equal(s.queued('c').size, 0, 'not queued again');
+  await s.flush();
+  assert.equal(sent.length, 1, 'one send per accepted tick');
+  assert.deepEqual(seen, [10], 'the line is made once, so +10 XP is not replaced by plain Saved');
+  assert.equal(s.shown('c', new Set()).has(0), true, 'still shown as held');
+  assert.deepEqual(s.untick('c', 0), { kept: true, why: 'saved' });
+});
+
+test('NOTE 6: an untick made before the first Desk read that the server turns out to hold is reported so the screen says why the box ticked again', () => {
+  const s = makeTickSync(memStorage(), rig().send);
+  s.reconcile({}, [{ id: 'c', ticks: [1] }]);
+  assert.deepEqual(s.untick('c', 1), { kept: false });
+  assert.deepEqual(s.reconcile({ c: [1] }, [{ id: 'c', ticks: [] }]), [['c', 1]]);
+  assert.deepEqual(s.reconcile({ c: [1] }, [{ id: 'c', ticks: [] }]), [], 'said once');
+  assert.match(read('js/cas-desk.js'), /_sync\.reconcile\(data\.steps_done, cards\)\.forEach\(\(\[id, n\]\) => tickNote\(id, n, TICK_KEPT\.saved\)\)/);
+});
+
+test('NOTE 5: a tick answer that lands after Done closed the card moves no Desk numbers; the 6 second note time and the whole-number xp are pinned', () => {
+  const desk = read('js/cas-desk.js');
+  const paid = desk.slice(desk.indexOf('function tickPaid'), desk.indexOf('const _sync'));
+  assert.match(paid, /i\.status === 'open'/);
+  assert.match(paid, /if \(gained && _data && open\)/);
+  assert.match(paid, /Number\.isInteger\(json\.xp_gained\) && json\.xp_gained > 0/, 'xp_gained must be a whole number');
+  assert.match(desk, /const TICK_NOTE_MS = 6000;/);
+});
+
+test('M5: card() hands hasChoices to whyLine and to promiseTag, so Tapping Done pays all of it never shows on an opened choice card', () => {
+  const desk = read('js/cas-desk.js').replace(/\r/g, '');
+  assert.match(desk, /whyLine\(eff, promise, !!\(item\.choices && item\.choices\.length\)\)/);
+  assert.match(desk, /promiseTag\(eff, promise, ruleOf\(_data\), choices\)/);
+  assert.match(desk, /const choices = !!\(item\.choices && item\.choices\.length\);/);
 });
