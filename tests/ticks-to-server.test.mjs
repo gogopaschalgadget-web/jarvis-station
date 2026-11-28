@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeTickSync, cleanTickState, permanentRefusal, retryLaterRefusal, serverTicks, TICK_KEY, MAX_TRIES, TICK_TIMEOUT_MS, DONE_WAIT_MS } from '../js/cas-ticks.js';
-import { doneTapLine, whyLine, promiseTag } from '../js/cas-effort.js';
+import { doneTapLine, whyLine, promiseTag, previewOf } from '../js/cas-effort.js';
 
 const read = p => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
 const memStorage = (seed = {}) => { const m = { ...seed }; return { m, getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: k => { delete m[k]; } }; };
@@ -344,4 +344,16 @@ test('the online event gives waiting ticks a fresh set of tries', async () => {
   up = true; await s.retryAll();
   assert.equal(s.queued('c').size, 0);
   assert.equal(sent.length, MAX_TRIES + 1);
+});
+
+test('choice cards: answered_by_choice true shows the server number as what a choice pays; absent or false keeps Decision bonus only', () => {
+  const P = extra => previewOf({ xp_preview: { c: { xp: 5, up_to: false, rule: 'old', size: 'm', picture: 'common', ...extra } } }, 'c');
+  const absent = P({}); const no = P({ answered_by_choice: false }); const yes = P({ answered_by_choice: true }); const odd = P({ answered_by_choice: 'true' });
+  assert.equal(absent.byChoice, undefined); assert.equal(no.byChoice, undefined); assert.equal(odd.byChoice, undefined); assert.equal(yes.byChoice, true);
+  for (const p of [absent, no, odd]) { assert.equal(promiseTag(null, p, 'old', true), 'Decision bonus only'); assert.match(whyLine(null, p, true), /only the decision bonus/); }
+  assert.equal(promiseTag(null, yes, 'old', true), '5 XP');
+  assert.match(whyLine(null, yes, true), /what tapping a choice pays.*steps are not paid by a choice/);
+  for (const p of [absent, no, yes]) assert.doesNotMatch(whyLine(null, p, true), /Tapping Done/);
+  assert.equal(promiseTag(null, no, 'old', false), '5 XP');
+  assert.match(whyLine(null, no, false), /Tapping Done pays all of it/);
 });

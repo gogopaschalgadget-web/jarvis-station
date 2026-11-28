@@ -35,14 +35,14 @@ export function previewOf(data, id) {
   const p = all && typeof id === 'string' && own(all, id) ? all[id] : null;
   if (!p || typeof p !== 'object') return null;
   if (!Number.isInteger(p.xp) || p.xp < 0 || p.xp > 1000 || typeof p.up_to !== 'boolean' || !RULES.includes(p.rule) || !own(PICTURES, p.picture)) return null;
-  return { xp: p.xp, upTo: p.up_to, rule: p.rule, picture: p.picture };
+  return { xp: p.xp, upTo: p.up_to, rule: p.rule, picture: p.picture, ...(p.answered_by_choice === true ? { byChoice: true } : {}) };
 }
 
 /** The tag on an open card. With a server promise it is exactly that: "up to 175 XP" under the old rule (a card pays for its steps and bonuses), "60 XP" under flat,
  *  "L · 100 XP" under the effort rule (the size is what pays). Without one it is the plain size, as before. */
 export function promiseTag(e, p, rule, hasChoices = false) {
   if (!p) return effortTag(e, rule);
-  if (hasChoices && p.rule === 'old' && !p.upTo) return 'Decision bonus only';   // a card with choices has no Done button: a tapped choice does not pay the steps
+  if (hasChoices && p.rule === 'old' && !p.upTo && !p.byChoice) return 'Decision bonus only';   // a card with choices has no Done button: a tapped choice does not pay the steps
   const xp = `${p.upTo ? 'up to ' : ''}${p.xp} XP`;
   return p.rule === 'effort' && e ? `${e.label} · ${xp}` : xp;
 }
@@ -54,6 +54,7 @@ export const pictureLine = p => (p ? `Picture: ${PICTURES[p.picture]}` : '');
 export function whyLine(e, p, hasChoices = false) {
   if (e && e.reason && (!p || p.rule === 'effort')) return e.reason;
   if (!p) return e && e.reason ? e.reason : '';
+  if (p.rule === 'old' && !p.upTo && p.byChoice) return 'This is what tapping a choice pays. The steps are not paid by a choice.' + (e && e.reason ? ' Size ' + e.label + ': ' + e.reason : '');
   if (p.rule === 'old' && !p.upTo && hasChoices) return 'Tapping a choice pays only the decision bonus, if this card has one. It does not pay the steps.' + (e && e.reason ? ' Size ' + e.label + ': ' + e.reason : '');
   if (p.rule === 'old' && !p.upTo) return 'Tapping Done pays all of it, whether or not every step is ticked.' + (e && e.reason ? ' Size ' + e.label + ': ' + e.reason : '');
   if (p.rule === 'old') return 'Today a card pays for its steps, plus extra for a decision, for finishing it and for a revenue card. Finishing every step pays the most.' + (e && e.reason ? ' Size ' + e.label + ': ' + e.reason : '');
