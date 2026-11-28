@@ -3,6 +3,7 @@
 
 export const ORDER_KEY = 'cas-bulletin-order';   // one key; the saved value is {"v":1,"order":[ids]}
 export const ORDER_VERSION = 1;
+export const SAVED_CAP = 50;   // the saved list never holds more ids than this
 
 // The order saved on this phone, or null. A missing, broken, blocked or other-version value is null: the usual order.
 export function readOrder(storage) {
@@ -45,10 +46,28 @@ export function moveTile(order, id, dir) {
   return next;
 }
 
+// The saved list after one move. `saved` is what is stored now (it may hold tiles that are absent today), `present` and `next` are the
+// tiles on the board before and after the move. Absent tiles keep their saved place; the present ones fill their own slots in the new order.
+// Past the cap, absent ids that no tile has ever used go first, then other absent ids, from the end.
+export function mergeOrder(saved, present, next, known = [], cap = SAVED_CAP) {
+  const here = new Set(present);
+  const base = [];
+  const seen = new Set();
+  for (const id of Array.isArray(saved) ? saved : []) if (typeof id === 'string' && id && !seen.has(id)) { seen.add(id); base.push(id); }
+  for (const id of present) if (!seen.has(id)) { seen.add(id); base.push(id); }
+  const fill = next.filter(id => here.has(id));
+  let k = 0;
+  const out = base.map(id => (here.has(id) ? fill[k++] : id));
+  const keep = new Set(known);
+  const drop = pred => { for (let i = out.length - 1; i >= 0; i--) if (!here.has(out[i]) && pred(out[i])) { out.splice(i, 1); return true; } return false; };
+  while (out.length > cap) if (!drop(id => !keep.has(id)) && !drop(() => true)) break;
+  return out;
+}
+
 const same = (a, b) => (a || []).join('|') === (b || []).join('|');
 
 // groups: [{ id, label, nodes: [node, ...] }] in the usual order. fixed: nodes that never move (they stay at the end).
-export function makeArranger({ storage, doc, onChange }) {
+export function makeArranger({ storage, doc, onChange, known = [] }) {
   const d = { createElement: tag => (doc || document).createElement(tag) };
   const make = (tag, cls, text) => { const n = d.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const btn = (cls, text, fn) => {
@@ -61,6 +80,23 @@ export function makeArranger({ storage, doc, onChange }) {
   let say = '';
   let usual = [];
   let labels = {};
+  let refs = { steps: {} };   // the buttons of the latest draw, so focus can go back to the one he used
+  let want = null;            // what to focus after the next draw
+  let liveNode = null;
+  let flip = false;
+  const host = () => { try { return (doc || document).body || null; } catch { return null; } };
+  const announce = text => {   // a polite line for screen readers; it lives outside the board, so a redraw does not lose it
+    const b = host();
+    if (!b) return;
+    if (!liveNode) {
+      liveNode = make('div', 'ar-live', '');
+      liveNode.setAttribute('aria-live', 'polite');
+      liveNode.setAttribute('role', 'status');
+      b.append(liveNode);
+    }
+    flip = !flip;
+    liveNode.textContent = text + (flip ? '' : '\u00a0');
+  };
   const changed = () => { try { if (onChange) onChange(); } catch { /* the page redraws next time */ } };
   const effective = () => applyOrder(usual, readOrder(storage));
   const commit = (value, line) => {
@@ -74,13 +110,17 @@ export function makeArranger({ storage, doc, onChange }) {
   const api = {
     isOn: () => on,
     canUndo: () => undo.length > 0,
-    start() { on = true; undo = []; say = ''; changed(); },
-    leave() { on = false; undo = []; say = ''; },   // quietly, when he goes to another sub-tab
-    finish() { on = false; undo = []; say = ''; changed(); },
+    start() { on = true; undo = []; say = ''; want = null; announce(''); changed(); },
+    leave() { on = false; undo = []; say = ''; want = null; },   // quietly, when he goes to another sub-tab
+    finish() { on = false; undo = []; say = ''; want = null; changed(); },
     move(id, dir) {
-      const next = moveTile(effective(), id, dir);
+      const present = effective();
+      const next = moveTile(present, id, dir);
       if (!next) return false;
-      commit(next, 'Moved ' + (labels[id] || 'the tile') + (dir < 0 ? ' up.' : ' down.'));
+      const name = labels[id] || 'The tile';
+      commit(mergeOrder(readOrder(storage), present, next, known), 'Moved ' + name + (dir < 0 ? ' up.' : ' down.'));
+      announce(name + ' moved ' + (dir < 0 ? 'up' : 'down') + ', now ' + (next.indexOf(id) + 1) + ' of ' + next.length);
+      want = { kind: 'step', id, dir };
       changed();
       return true;
     },
@@ -89,28 +129,44 @@ export function makeArranger({ storage, doc, onChange }) {
       const prev = undo.pop();
       if (prev) writeOrder(storage, prev); else clearOrder(storage);
       say = 'Undid the last move.';
+      announce(say);
+      want = { kind: 'undo' };
       changed();
       return true;
     },
     reset() {
-      if (readOrder(storage)) commit(null, 'Back to the usual order.');
+      if (readOrder(storage)) { commit(null, 'Back to the usual order.'); announce('Back to the usual order.'); }
+      want = { kind: 'reset' };
       changed();
+    },
+    // After a redraw: put focus back on the button he used (or its partner when that one is now switched off).
+    restoreFocus() {
+      const w = want; want = null;
+      if (!w) return false;
+      let target = null;
+      if (w.kind === 'step') {
+        const pair = refs.steps[w.id];
+        if (pair) { const first = w.dir < 0 ? pair.up : pair.down; const other = w.dir < 0 ? pair.down : pair.up; target = first && !first.disabled ? first : other; }
+      } else if (w.kind === 'undo') target = refs.undo && !refs.undo.disabled ? refs.undo : refs.done;
+      else if (w.kind === 'reset') target = refs.reset;
+      if (!target || typeof target.focus !== 'function') return false;
+      try { target.focus({ preventScroll: true }); return true; } catch { return false; }
     },
     bar() {
       const bar = make('div', 'ar-bar');
       bar.setAttribute('role', 'region');
       bar.setAttribute('aria-label', 'Arranging the Bulletin Board');
-      bar.append(make('p', 'ar-title', 'Arranging the Bulletin Board. Tap the arrows to move a tile.'));
+      const title = make('p', 'ar-title');   // one short block: after a move the hint gives way to what moved
+      title.append(make('b', 'ar-lead', 'Arranging the Bulletin Board.'), make('span', 'ar-hint', ' ' + (say || 'Tap the arrows to move a tile.')));
+      bar.append(title);
       const row = make('div', 'ar-row');
-      row.append(btn('ar-btn ar-done', 'Done', () => api.finish()));
+      const done = btn('ar-btn ar-done', 'Done', () => api.finish());
       const u = btn('ar-btn ar-undo', 'Undo', () => api.undo());
       u.disabled = !undo.length;
-      row.append(u);
+      const reset = btn('ar-btn ar-reset', 'Reset to usual order', () => api.reset());
+      row.append(done, u, reset);
       bar.append(row);
-      bar.append(btn('ar-reset', 'Reset to usual order', () => api.reset()));
-      const live = make('p', 'ar-say', say);
-      live.setAttribute('role', 'status');
-      bar.append(live);
+      refs.done = done; refs.undo = u; refs.reset = reset;
       return bar;
     },
     // The nodes to put on the board, in order. Outside Arrange mode the tiles are returned as they are, only in the saved order.
@@ -121,6 +177,7 @@ export function makeArranger({ storage, doc, onChange }) {
       const byId = new Map(groups.map(g => [g.id, g]));
       const order = effective();
       const out = [];
+      refs = { steps: {}, done: refs.done, undo: refs.undo, reset: refs.reset };
       order.forEach((id, i) => {
         const g = byId.get(id);
         if (!on) { out.push(...g.nodes); return; }
@@ -138,6 +195,7 @@ export function makeArranger({ storage, doc, onChange }) {
         up.disabled = i === 0;
         down.disabled = i === order.length - 1;
         ctrl.append(up, down);
+        refs.steps[id] = { up, down };
         box.append(body, ctrl);
         out.push(box);
       });

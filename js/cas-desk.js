@@ -106,7 +106,7 @@ const _busy = new Set();
 const _sentKids = new Set();
 let _onData = () => {};
 let _sub = LANDING_SUB;
-const _arr = makeArranger({ storage: (() => { try { return window.localStorage; } catch { return null; } })(), doc: typeof document === 'undefined' ? undefined : document, onChange: () => { if (_panel) draw(); } });
+const _arr = makeArranger({ storage: (() => { try { return window.localStorage; } catch { return null; } })(), doc: typeof document === 'undefined' ? undefined : document, onChange: () => { if (_panel) draw(); }, known: ['creature', 'rank', 'numbers', 'report:Production', 'report:Operation', 'report:Analytics', 'report:Learning'] });
 const SUBS = DESK_SUBS;
 
 function el(tag, cls, text) {
@@ -1090,6 +1090,7 @@ function draw() {
       else fixed.push(n);
     });
     wrap.append(..._arr.arrange(groups, fixed));
+    _arr.restoreFocus();
     try { _stopMachines = watchMachines(wrap); } catch { /* the pictures stay stills */ }
     panel.scrollTop = scroll;
     return;
