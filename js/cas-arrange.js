@@ -205,10 +205,10 @@ export function makeArranger({ storage, doc, onChange, known = [] }) {
   return api;
 }
 
-export function appearanceCardHtml() {   // its own Settings card; the button starts Arrange mode
+export function appearanceCardHtml() {   // its own Settings card; the button starts Arrange mode, in the look of Force Refresh and Reset Map View
   return '<div class="panel-card" id="appearance-card">'
     + '<div class="panel-card-title">Station Appearance</div>'
-    + '<div class="stat-row" id="arrange-btn" role="button" tabindex="0" style="cursor:pointer;min-height:44px;align-items:center">'
-    + '<span><span class="stat-label" style="display:block;color:var(--accent-gold)">Arrange Tiles Mode</span>'
-    + '<span class="stat-label" style="display:block;font-size:12px">Change the order of the tiles on the Bulletin Board.</span></span></div></div>';
+    + '<p class="stat-label" style="margin:0 0 10px;font-size:13px">Move the tiles on your Station to where you want them.</p>'
+    + '<button type="button" class="panel-card" id="arrange-btn" style="display:block;width:100%;min-height:44px;margin:0;cursor:pointer;font:inherit;color:inherit">'
+    + '<span class="panel-card-title" style="display:block;margin:0;color:var(--accent-cyan);text-align:center">Arrange Tiles Mode</span></button></div>';
 }

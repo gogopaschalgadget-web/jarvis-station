@@ -154,8 +154,9 @@ test('Settings has a Station Appearance card with the Arrange Tiles Mode button,
   assert.match(card, /class="panel-card"[^>]*id="appearance-card"|id="appearance-card"/);
   assert.match(card, /<div class="panel-card-title">Station Appearance<\/div>/);
   assert.equal((card.match(/Arrange Tiles Mode/g) || []).length, 1, 'one button, titled exactly so');
-  assert.match(card, /id="arrange-btn" role="button" tabindex="0"/);
-  assert.match(card, /Change the order of the tiles on the Bulletin Board\./);
+  assert.match(card, /<button type="button" class="panel-card" id="arrange-btn"[^>]*min-height:44px/, 'a real button, in the Force Refresh card look, at least 44 px');
+  assert.ok(card.indexOf('Move the tiles on your Station to where you want them.') > 0 && card.indexOf('Move the tiles on your Station') < card.indexOf('<button'), 'the help line is above the button');
+  assert.doesNotMatch(card, /role="button"|tabindex/, 'a native button needs neither');
   assert.doesNotMatch(card, /Arrange tiles|>Open</, 'the old wording is gone');
   const app = read('js/app.js');
   assert.match(app, /\$\{appearanceCardHtml\(\)\}/);

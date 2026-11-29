@@ -2001,7 +2001,6 @@ function renderSettings() {
   const goArrange = () => { startArrange(); switchTab('desk'); };
   const arrangeRow = document.getElementById('arrange-btn');
   arrangeRow?.addEventListener('click', goArrange);
-  arrangeRow?.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goArrange(); } });
   document.getElementById('reload-card')?.addEventListener('click', () => location.reload());
   document.getElementById('reset-view-btn')?.addEventListener('click', () => { resetView(); switchTab('station'); });
   document.getElementById('unpair-btn')?.addEventListener('click', () => {
