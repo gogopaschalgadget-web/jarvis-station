@@ -94,6 +94,7 @@ test('the picture line and the tap text say only what the server promised', () =
   assert.equal(whyLine(l, null), 'Long job');
   assert.match(whyLine(null, previewOf(P('flat', 60, false), 'c1')), /same/);
   const desk = readFileSync(new URL('../js/cas-desk.js', import.meta.url), 'utf8');
-  assert.match(desk, /previewOf\(_data, item\.id\)/);
+  assert.match(desk, /previewOf\(_data, id\)/);
+  assert.match(desk, /promiseOf\(item\.id\)/);
   assert.match(desk, /pictureLine\(promise\)/);
 });

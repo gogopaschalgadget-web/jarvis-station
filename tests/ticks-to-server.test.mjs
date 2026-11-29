@@ -281,7 +281,7 @@ test('SHOULD 3: the step answer is used: onPaid gets xp_gained and rank_up, and 
   assert.equal(await bad.tick('c', 1), true, 'a fault in the line on screen never undoes the tick');
   const desk = read('js/cas-desk.js').replace(/\r/g, '');
   assert.match(desk, /function tickPaid\(id, index, json\)/);
-  assert.match(desk, /pv\.xp = Math\.max\(0, pv\.xp - gained\)/);
+  assert.match(read('js/cas-effort.js'), /pv\.xp = Math\.max\(0, pv\.xp - gained\)/);
   assert.match(desk, /pr\.xp \+= gained/);
   assert.match(desk, /\['Saved\.', gained \? '\+' \+ gained \+ ' XP\.' : '', up \? 'Rank up: ' \+ up\.name \+ '\.' : ''\]/);
   assert.match(desk, /if \(up\) load\(true\);/);
@@ -359,7 +359,7 @@ test('choice cards: answered_by_choice true shows the server number as what a ch
   assert.equal(absent.byChoice, undefined); assert.equal(no.byChoice, undefined); assert.equal(odd.byChoice, undefined); assert.equal(yes.byChoice, true);
   for (const p of [absent, no, odd]) { assert.equal(promiseTag(null, p, 'old', true), 'Decision bonus only'); assert.match(whyLine(null, p, true), /only the decision bonus/); }
   assert.equal(promiseTag(null, yes, 'old', true), '5 XP');
-  assert.match(whyLine(null, yes, true), /what tapping a choice pays.*steps are not paid by a choice/);
+  assert.match(whyLine(null, yes, true), /what tapping a choice pays\. Each step you tick pays its own XP\./);
   for (const p of [absent, no, yes]) assert.doesNotMatch(whyLine(null, p, true), /Tapping Done/);
   assert.equal(promiseTag(null, no, 'old', false), '5 XP');
   assert.match(whyLine(null, no, false), /Tapping Done pays all of it/);
@@ -407,7 +407,7 @@ test('NOTE 5: a tick answer that lands after Done closed the card moves no Desk 
   const desk = read('js/cas-desk.js');
   const paid = desk.slice(desk.indexOf('function tickPaid'), desk.indexOf('const _sync'));
   assert.match(paid, /i\.status === 'open'/);
-  assert.match(paid, /if \(gained && _data && open\)/);
+  assert.match(paid, /if \(gained && _data && card\)/);
   assert.match(paid, /Number\.isInteger\(json\.xp_gained\) && json\.xp_gained > 0/, 'xp_gained must be a whole number');
   assert.match(desk, /const TICK_NOTE_MS = 6000;/);
 });

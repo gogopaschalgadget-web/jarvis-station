@@ -320,3 +320,44 @@ test('T11: a Done line does not repeat "Your answer: Done"; a choice keeps its a
   assert.equal(logic.ORCHESTRATOR_NOTE, 'Closed for you by the orchestrator from what you typed. No Undo here: ask the orchestrator.');
   assert.equal(effort.doneTapLine({ steps_done_by_tap: 2 }, 2), 'You ticked no steps. Done marked all 2 steps.');
 });
+
+// ---- T7 and T8: the XP tag after a tick, and the choice card line
+
+test('T7: before any tick the tag is as it was; once ticked steps have paid it reads "140 XP left" and the tap line says why', () => {
+  const p = { xp: 150, upTo: false, rule: 'old', picture: 'common' };
+  assert.equal(effort.promiseTag(null, p, 'old'), '150 XP');
+  const after = { ...p, xp: 140, paid: 10 };
+  assert.equal(effort.promiseTag(null, after, 'old'), '140 XP left');
+  assert.equal(effort.promiseTag(null, { ...after, upTo: true }, 'old'), 'up to 140 XP left');
+  assert.equal(effort.whyLine(null, after), '10 XP already paid for ticked steps. 140 XP is what is left on this card. Tapping Done pays the rest, whether or not every step is ticked.');
+  assert.match(effort.whyLine(null, { ...after, upTo: true }), /^10 XP already paid for ticked steps\. 140 XP is the most that is left on this card\./);
+  assert.equal(effort.whyLine(null, p), 'Tapping Done pays all of it, whether or not every step is ticked.');
+  for (const bad of [0, -3, 2.5, '10', null, undefined, 5000]) assert.equal(effort.promiseTag(null, { ...p, paid: bad }, 'old'), '150 XP', 'paid ' + bad);
+  const sized = effort.promiseTag({ label: 'L', reason: 'r' }, { xp: 100, upTo: false, rule: 'effort', picture: 'common' }, 'effort');
+  assert.equal(sized, 'L · 100 XP');
+});
+
+test('T7: a step that paid lowers the number once; a choice card, whose number does not move on the server, is left alone and never reads "left"', () => {
+  const pv = { xp: 150, up_to: false, rule: 'old' };
+  assert.equal(effort.lowerPreview(pv, false, 10), true);
+  assert.equal(pv.xp, 140);
+  assert.equal(effort.lowerPreview({ xp: 5 }, false, 10), true);
+  const choice = { xp: 25, answered_by_choice: true };
+  assert.equal(effort.lowerPreview(choice, false, 10), false);
+  assert.equal(choice.xp, 25);
+  const plain = { xp: 25 };
+  assert.equal(effort.lowerPreview(plain, true, 10), false, 'a card that has choices');
+  assert.equal(plain.xp, 25);
+  assert.equal(effort.lowerPreview(null, false, 10), false);
+  assert.equal(effort.lowerPreview({ xp: 50 }, false, 0), false);
+  assert.match(read('js/cas-desk.js'), /if \(lowerPreview\(pv, choiceCard, gained\)\) paidAdd\(id, gained\);/);
+});
+
+test('T8: a choice card says each step pays its own XP (the step route pays any open card under the old rule); the other lines are unchanged', () => {
+  const yes = { xp: 25, upTo: false, rule: 'old', picture: 'common', byChoice: true };
+  assert.equal(effort.whyLine(null, yes, true), 'This is what tapping a choice pays. Each step you tick pays its own XP.');
+  assert.doesNotMatch(read('js/cas-effort.js'), /not paid by a choice/);
+  assert.equal(effort.promiseTag(null, yes, 'old', true), '25 XP');
+  assert.equal(effort.promiseTag(null, { ...yes, byChoice: undefined }, 'old', true), 'Decision bonus only');
+  assert.match(effort.whyLine(null, { ...yes, byChoice: undefined }, true), /does not pay the steps/);
+});

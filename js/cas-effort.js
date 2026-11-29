@@ -38,12 +38,23 @@ export function previewOf(data, id) {
   return { xp: p.xp, upTo: p.up_to, rule: p.rule, picture: p.picture, ...(p.answered_by_choice === true ? { byChoice: true } : {}) };
 }
 
+/** What the steps he ticked have already paid on this card, a whole number the phone remembers (`paid` on the promise); 0 when none. */
+const paidOf = p => (p && Number.isInteger(p.paid) && p.paid > 0 && p.paid <= 1000 ? p.paid : 0);
+
+/** A step has paid `gained` XP: take it off the card's number on screen (the server's own number moves the same way on the next read) and say whether the tag should now read "left".
+ *  A choice card's number does not move when a step pays (the server counts the ticked steps in both its total and what was paid), so it is left alone and never reads "left". */
+export function lowerPreview(pv, choiceCard, gained) {
+  if (choiceCard || !pv || !Number.isInteger(pv.xp) || pv.answered_by_choice === true || !Number.isInteger(gained) || gained <= 0) return false;
+  pv.xp = Math.max(0, pv.xp - gained);
+  return true;
+}
+
 /** The tag on an open card. With a server promise it is exactly that: "up to 175 XP" under the old rule (a card pays for its steps and bonuses), "60 XP" under flat,
  *  "L · 100 XP" under the effort rule (the size is what pays). Without one it is the plain size, as before. */
 export function promiseTag(e, p, rule, hasChoices = false) {
   if (!p) return effortTag(e, rule);
   if (hasChoices && p.rule === 'old' && !p.upTo && !p.byChoice) return 'Decision bonus only';   // a card with choices has no Done button: a tapped choice does not pay the steps
-  const xp = `${p.upTo ? 'up to ' : ''}${p.xp} XP`;
+  const xp = `${p.upTo ? 'up to ' : ''}${p.xp} XP${paidOf(p) ? ' left' : ''}`;   // once ticked steps have paid, the number is what is left, and says so
   return p.rule === 'effort' && e ? `${e.label} · ${xp}` : xp;
 }
 
@@ -54,7 +65,11 @@ export const pictureLine = p => (p ? `Picture: ${PICTURES[p.picture]}` : '');
 export function whyLine(e, p, hasChoices = false) {
   if (e && e.reason && (!p || p.rule === 'effort')) return e.reason;
   if (!p) return e && e.reason ? e.reason : '';
-  if (p.rule === 'old' && !p.upTo && p.byChoice) return 'This is what tapping a choice pays. The steps are not paid by a choice.' + (e && e.reason ? ' Size ' + e.label + ': ' + e.reason : '');
+  const paid = paidOf(p);
+  const sized = e && e.reason ? ' Size ' + e.label + ': ' + e.reason : '';
+  if (paid && p.rule === 'old' && !p.upTo) return `${paid} XP already paid for ticked steps. ${p.xp} XP is what is left on this card. Tapping Done pays the rest, whether or not every step is ticked.` + sized;
+  if (paid && p.rule === 'old') return `${paid} XP already paid for ticked steps. ${p.xp} XP is the most that is left on this card. Finishing every step pays the most.` + sized;
+  if (p.rule === 'old' && !p.upTo && p.byChoice) return 'This is what tapping a choice pays. Each step you tick pays its own XP.' + sized;
   if (p.rule === 'old' && !p.upTo && hasChoices) return 'Tapping a choice pays only the decision bonus, if this card has one. It does not pay the steps.' + (e && e.reason ? ' Size ' + e.label + ': ' + e.reason : '');
   if (p.rule === 'old' && !p.upTo) return 'Tapping Done pays all of it, whether or not every step is ticked.' + (e && e.reason ? ' Size ' + e.label + ': ' + e.reason : '');
   if (p.rule === 'old') return 'Today a card pays for its steps, plus extra for a decision, for finishing it and for a revenue card. Finishing every step pays the most.' + (e && e.reason ? ' Size ' + e.label + ': ' + e.reason : '');

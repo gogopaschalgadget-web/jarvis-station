@@ -5,7 +5,7 @@ import { syncLook } from './cas-themes.js?v=cas111';
 import { barAnimates } from './cas-reveal-logic.js?v=cas117';
 import { initReveal, scheduleReveal, cancelReveal, pollReveals, revealWaiting } from './cas-reveal.js?v=cas117';
 import { normalizeStuckMeta, stuckStatus, clockNow, ageSeconds, heldLine, heldRepeated, slideFraction, slideDone, normalizeRepairXp, repairChip, STUCK_MAX, countLine, countNear, oneLine, UNSTUCK_NOTE, SEND_NOTE } from './cas-stuck.js?v=cas107';
-import { normalizeEffort, effortTag, earnedTag, ruleOf, previewOf, promiseTag, pictureLine, whyLine, doneTapLine } from './cas-effort.js?v=cas124';
+import { normalizeEffort, effortTag, earnedTag, ruleOf, previewOf, promiseTag, pictureLine, whyLine, doneTapLine, lowerPreview } from './cas-effort.js?v=cas124';
 import { makeTickSync, TICK_TIMEOUT_MS, serverTicks } from './cas-ticks.js?v=cas124';
 import { makePlaceStore, restoreTargetOf, wantsDeskOf } from './cas-place.js?v=cas124';
 import { initCreature, loadCreature, tileNode, denNode, creatureShown, cheer, setRule } from './cas-creature.js?v=cas123';
@@ -59,7 +59,7 @@ let _placeScroll = null;
 /** For app.js: did he leave the Desk with a card open (so a start goes back there), remember which tab he is on, and forget it all on sign-out. */
 export const deskPlaceWanted = () => { try { return wantsDeskOf(_start); } catch { return false; } };
 export const rememberTab = tab => { try { _place.setTab(tab); } catch { /* no memory is fine */ } };
-export const forgetPlace = () => { try { _place.forget(); } catch { /* nothing to forget */ } try { _sync.forget(); } catch { /* nothing to forget */ } };
+export const forgetPlace = () => { try { localStorage.removeItem('desk-tick-paid'); } catch { /* nothing to forget */ } try { _place.forget(); } catch { /* nothing to forget */ } try { _sync.forget(); } catch { /* nothing to forget */ } };
 /** One tick to the server's step route, with a time limit so a slow or dead network never holds anything. Never throws. */
 async function sendTick(body) {
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
@@ -72,6 +72,23 @@ async function sendTick(body) {
     return { ok: res.ok, status: res.status, json };
   } catch { return { ok: false, status: 0, json: {} }; } finally { clearTimeout(timer); }
 }
+/** What the ticked steps of a card have paid, kept on the phone by card id (whole numbers only) so the tag can say "left" after a reload. */
+const PAID_KEY = 'desk-tick-paid';
+const PAID_MAX = 60;
+const paidRead = () => {
+  const out = {};
+  try {
+    const raw = JSON.parse(localStorage.getItem(PAID_KEY) || '{}');
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) for (const k of Object.keys(raw).slice(0, PAID_MAX)) if (/^[A-Za-z0-9_.:-]{1,80}$/.test(k) && Number.isInteger(raw[k]) && raw[k] > 0 && raw[k] <= 1000) out[k] = raw[k];
+  } catch { /* unreadable: nothing remembered */ }
+  return out;
+};
+const paidWrite = o => { try { if (Object.keys(o).length) localStorage.setItem(PAID_KEY, JSON.stringify(o)); else localStorage.removeItem(PAID_KEY); } catch { /* no memory is fine */ } };
+function paidAdd(id, n) { const o = paidRead(); o[id] = Math.min(1000, (o[id] || 0) + n); const keys = Object.keys(o); if (keys.length > PAID_MAX) delete o[keys[0]]; paidWrite(o); }
+function paidClear(id) { const o = paidRead(); if (id in o) { delete o[id]; paidWrite(o); } }
+/** The card's promise with what its ticked steps have paid, when it is known and the promise is not for a choice card. */
+const promiseOf = id => { const p = previewOf(_data, id); const n = p && !p.byChoice ? paidRead()[id] : 0; return n ? { ...p, paid: n } : p; };
+
 /** One short line under a step: what the server did with his tick. Plain fixed words and whole numbers only, set as text. */
 const _tickNotes = new Map();
 const TICK_KEPT = { saved: 'Already saved. Done counts every step.', air: 'Saving now. Done counts every step.', waiting: 'Waiting to save. It will be sent when you are back online.' };
@@ -86,10 +103,11 @@ function tickNote(id, index, text) {
 function tickPaid(id, index, json) {
   const gained = json && Number.isInteger(json.xp_gained) && json.xp_gained > 0 ? json.xp_gained : 0;
   const up = rankUpOf(json);
-  const open = !!(_data && _data.feed && Array.isArray(_data.feed.items) && _data.feed.items.some(i => i && String(i.id) === String(id) && i.status === 'open'));
-  if (gained && _data && open) {   // a card Done has already closed was counted by Done's own reload
+  const card = _data && _data.feed && Array.isArray(_data.feed.items) ? _data.feed.items.find(i => i && String(i.id) === String(id) && i.status === 'open') : null;
+  if (gained && _data && card) {   // a card Done has already closed was counted by Done's own reload
     const pv = _data.xp_preview && _data.xp_preview[id];
-    if (pv && Number.isInteger(pv.xp)) pv.xp = Math.max(0, pv.xp - gained);
+    const choiceCard = (Array.isArray(card.choices) && card.choices.length > 0) || !!(pv && pv.answered_by_choice);   // the server's number for a choice card already counts the steps ticked: it does not move when a step pays
+    if (lowerPreview(pv, choiceCard, gained)) paidAdd(id, gained);
     const pr = _data.progress;
     if (pr && typeof pr.xp === 'number') pr.xp += gained;
     if (pr && pr.today && typeof pr.today.xp === 'number') pr.today.xp += gained;
@@ -222,7 +240,8 @@ async function answer(id, kind, extra = {}) {
   sheetDone();
   _whys.delete(id);
   _need.delete(id);
-  if (kind === 'done' || kind === 'choice') { _place.clearCard(id); _sync.clearCard(id); }   // the card is finished: its ticks and its place are forgotten
+  if (kind === 'done' || kind === 'choice') { _place.clearCard(id); _sync.clearCard(id); }
+  if (kind === 'done' || kind === 'choice' || kind === 'undo') paidClear(id);   // the card is finished: its ticks and its place are forgotten
   const undoable = kind === 'choice' || kind === 'done' || kind === 'notnow';
   const xp = kind === 'done' || kind === 'choice' ? xpLine(res.json) : '';
   const up = rankUpOf(res.json);
@@ -894,7 +913,7 @@ function card(item, n, ctx) {
   });
   top.append(el('span', 'dk-num', String(n)), el('span', 'dk-proj', words(item.project)), el('span', 'dk-kind dk-kind-' + item.kind, KIND[item.kind] || item.kind));
   const eff = normalizeEffort(item);
-  const promise = previewOf(_data, item.id);
+  const promise = promiseOf(item.id);
   if (eff || promise) {
     const choices = !!(item.choices && item.choices.length);
     const tag = button('dk-eff' + (_effOpen.has(item.id) ? ' on' : ''), promiseTag(eff, promise, ruleOf(_data), choices), () => { if (_effOpen.has(item.id)) _effOpen.delete(item.id); else _effOpen.add(item.id); draw(); });
