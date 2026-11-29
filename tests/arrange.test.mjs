@@ -183,10 +183,10 @@ test('the arrows are at least 44 px tall and the bar stays in view', () => {
 
 test('the module is in the service worker cache list and every tag is consistent', () => {
   assert.match(read('sw.js'), /'js\/cas-arrange\.js'/);
-  assert.match(read('sw.js'), /const VERSION = 'jarvis-cas-v128'/);
+  assert.match(read('sw.js'), /const VERSION = 'jarvis-cas-v129'/);
   assert.match(read('js/cas-desk.js'), /cas-arrange\.js\?v=cas128/);
   assert.match(read('js/app.js'), /cas-arrange\.js\?v=cas128/);
-  assert.match(read('index.html'), /cas-desk\.css\?v=35/);
+  assert.match(read('index.html'), /cas-desk\.css\?v=36/);
 });
 
 // ---- round 2: fixes after the review of 318f488 ----

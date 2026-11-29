@@ -403,3 +403,18 @@ test('T9: the waiting line is its own colour and the Saved words are fixed text 
   assert.match(src, /const UNSENT = 'Not sent yet';/);
   assert.doesNotMatch(src.slice(src.indexOf('function tickLine'), src.indexOf('function tickNote')), /innerHTML/);
 });
+
+// ---- versions: the phones fetch the new files
+
+test('v129: the service worker, the page, the stylesheet and every importer of a changed module carry the new number', () => {
+  assert.match(read('sw.js'), /const VERSION = 'jarvis-cas-v129'/);
+  assert.match(read('index.html'), /js\/app\.js\?v=cas129/);
+  assert.match(read('index.html'), /css\/cas-desk\.css\?v=36/);
+  const files = ['js/app.js', 'js/cas-desk.js', 'js/cas-orders.js'].map(read).join('\n');
+  for (const m of ['cas-desk', 'cas-slide', 'cas-orders', 'cas-effort', 'cas-ticks', 'cas-desk-logic']) {
+    const tags = [...files.matchAll(new RegExp('\\./' + m + '\\.js\\?v=(cas\\d+)', 'g'))].map(x => x[1]);
+    if (m !== 'cas-desk' || tags.length) assert.ok(tags.length, m + ' is imported');
+    assert.ok(tags.every(t => t === 'cas129'), m + ' carries cas129 everywhere: ' + tags);
+  }
+  assert.ok(read('sw.js').includes("'js/cas-slide.js'"), 'the slide module is in the offline list');
+});
