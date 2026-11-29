@@ -10,6 +10,7 @@ const fakeNode = tag => {
     addEventListener(name, fn) { (node.listeners[name] = node.listeners[name] || []).push(fn); },
     setAttribute(k, v) { node.attrs[k] = v; },
     append(...kids) { kids.forEach(k => node.children.push(k)); },
+    prepend(...kids) { node.children.unshift(...kids); },
     remove() { node.removed = true; const b = globalThis.document && globalThis.document.body; if (b) b.children = b.children.filter(c => c !== node); },
     fire(name, event = {}) { (node.listeners[name] || []).forEach(fn => fn({ preventDefault() {}, stopPropagation() {}, ...event })); } };
   return node;
@@ -360,4 +361,45 @@ test('T8: a choice card says each step pays its own XP (the step route pays any 
   assert.equal(effort.promiseTag(null, yes, 'old', true), '25 XP');
   assert.equal(effort.promiseTag(null, { ...yes, byChoice: undefined }, 'old', true), 'Decision bonus only');
   assert.match(effort.whyLine(null, { ...yes, byChoice: undefined }, true), /does not pay the steps/);
+});
+
+// ---- T9: a tick that is waiting says so and keeps saying so; a saved tick keeps its Saved line
+
+test('T9: a tick that could not be sent shows "Not sent yet" and keeps it until it is saved; a saved tick keeps "Saved." after the short notes are gone', async () => {
+  freshDocument();
+  calls.length = 0;
+  const lineOf = (ol, i) => { const li = ol.children[i]; const l = walk(li).find(n => (n.className || '').startsWith('dk-tickline')); return l ? { text: l.textContent, cls: l.className } : null; };
+  const tickBox = (ol, i) => walk(ol.children[i]).find(n => n.className === 'dk-tick');
+  desk.setSendOptions({ apiBase: 'https://api.test', getToken: () => 'tok' });
+  reply = () => new Error('offline');
+  let ol = desk.stepsList(['first', 'second'], null, new Set(), 'card-t9');
+  assert.equal(lineOf(ol, 0), null, 'nothing to say before a tick');
+  tickBox(ol, 0).fire('click');
+  await tick(60);
+  ol = desk.stepsList(['first', 'second'], null, new Set(), 'card-t9');
+  assert.deepEqual(lineOf(ol, 0), { text: 'Not sent yet', cls: 'dk-tickline unsent' });
+  assert.equal(lineOf(ol, 1), null);
+  assert.equal(tickBox(ol, 0).attrs['aria-checked'], 'true', 'the box still shows ticked');
+  tickBox(ol, 0).fire('click');   // tapping a waiting tick explains itself for a moment
+  ol = desk.stepsList(['first', 'second'], null, new Set(), 'card-t9');
+  assert.equal(lineOf(ol, 0).text, 'Not sent yet. It sends when the signal is back.');
+  reply = () => okJson({ ok: true, steps_done: [0, 1], xp_gained: 10 });
+  tickBox(ol, 1).fire('click');
+  await tick(80);
+  ol = desk.stepsList(['first', 'second'], null, new Set(), 'card-t9');
+  assert.equal(lineOf(ol, 1).text, 'Saved. +10 XP.');
+  assert.equal(lineOf(ol, 0).text.startsWith('Not sent yet'), false, 'once saved the waiting line is gone');
+  assert.match(lineOf(ol, 0).text, /^Saved\./);
+  await tick(6300);
+  ol = desk.stepsList(['first', 'second'], null, new Set(), 'card-t9');
+  assert.equal(lineOf(ol, 1).text, 'Saved. +10 XP.', 'it does not vanish after the 6 second note time');
+  assert.match(lineOf(ol, 0).text, /^Saved\./);
+  assert.equal(lineOf(ol, 1).cls, 'dk-tickline');
+});
+
+test('T9: the waiting line is its own colour and the Saved words are fixed text set with textContent', () => {
+  assert.match(css, /\.dk-steps li \.dk-tickline\.unsent \{[^}]*color: #7e231d/);
+  const src = read('js/cas-desk.js');
+  assert.match(src, /const UNSENT = 'Not sent yet';/);
+  assert.doesNotMatch(src.slice(src.indexOf('function tickLine'), src.indexOf('function tickNote')), /innerHTML/);
 });

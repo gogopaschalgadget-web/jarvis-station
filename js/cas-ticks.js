@@ -180,6 +180,10 @@ export function makeTickSync(storage, send, onPaid) {
     },
     /** Ticks held on the phone for a card, not yet confirmed. */
     queued(id) { return new Set(load().q[id] || []); },
+    /** The cards that have ticks waiting to be sent. */
+    queuedCards() { return Object.keys(load().q); },
+    /** True when the server holds this tick: a Desk read says so, or it accepted the send in this load. */
+    held(id, i) { return (server.get(id) || new Set()).has(i) || sentOk.has(keyOf(id, i)); },
     /** Send what is waiting, at most MAX_TRIES per tick per load. Never throws. */
     async flush(onlyId) { await drain(onlyId); },
     /** The network is back: every waiting tick gets a fresh set of tries (not the ones the server refused for good), then the queue goes out in order. */

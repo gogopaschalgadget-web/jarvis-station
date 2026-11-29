@@ -19,7 +19,7 @@ import { makeArranger } from './cas-arrange.js?v=cas128';
 import { openIds, returnDay, LANDING_SUB, DESK_SUBS, unseenLinks, SHOWN, rankItems, itemsById, orderedIds, moveTo, stepBy, dropIndex, pinnedAfterMove, stepParts, stepDetail, termMap, textParts, plainItem, undoneLine, doneNoteText, ORCHESTRATOR_NOTE, cleanSources, holdUntil, holdDates, serverDay, heldCards, dayWords, HOLD_REASONS, isHttps, linkHost, linkAction, deskRows, casMessage } from './cas-desk-logic.js?v=cas128';
 import { normalizeBlueprints, blueprintView, ideasForPlace, dependsTitles, STATE_WORDS, makeWanter, makeAskLog, askedLine, OPEN_STATES, ideaArt, drawerPlan } from './cas-blueprints.js?v=cas97';
 
-export { rankItems, actions, stuckSheet, whyInput };
+export { rankItems, actions, stuckSheet, whyInput, stepsList };
 
 const FRESH_MS = 60_000;
 const OLD_FEED_S = 6 * 3600;
@@ -91,7 +91,29 @@ const promiseOf = id => { const p = previewOf(_data, id); const n = p && !p.byCh
 
 /** One short line under a step: what the server did with his tick. Plain fixed words and whole numbers only, set as text. */
 const _tickNotes = new Map();
-const TICK_KEPT = { saved: 'Already saved. Done counts every step.', air: 'Saving now. Done counts every step.', waiting: 'Waiting to save. It will be sent when you are back online.' };
+const _savedLine = new Map();   // "id|step" -> "Saved. +10 XP." for a tick the server took in this load
+const _unsent = new Set();      // "id|step": a send round ended and the tick is still only on this phone
+const UNSENT = 'Not sent yet';
+/** After a send round: a tick still waiting to go reads "Not sent yet" and stays so until it is saved; the ones that went do not. */
+function markUnsent(ids) {
+  let changed = false;
+  for (const id of ids) {
+    const waiting = _sync.queued(id);
+    for (const n of waiting) { const k = id + '|' + n; if (!_unsent.has(k)) { _unsent.add(k); changed = true; } }
+    for (const k of [..._unsent]) if (k.startsWith(id + '|') && !waiting.has(Number(k.slice(id.length + 1)))) { _unsent.delete(k); changed = true; }
+  }
+  if (changed) drawQuiet();
+}
+/** The line under a step that does not go away by itself: Not sent yet while it waits, Saved once the server has it. A short note (a refusal, a rank-up) shows over it for a few seconds. */
+function tickLine(cardId, i) {
+  const key = cardId + '|' + i;
+  const note = _tickNotes.get(key);
+  if (note) return { text: note, cls: 'dk-tickline' };
+  if (_sync.queued(cardId).has(i) && _unsent.has(key)) return { text: UNSENT, cls: 'dk-tickline unsent' };
+  if (_sync.held(cardId, i)) return { text: _savedLine.get(key) || 'Saved.', cls: 'dk-tickline' };
+  return null;
+}
+const TICK_KEPT = { saved: 'Already saved. Done counts every step.', air: 'Saving now. Done counts every step.', waiting: 'Not sent yet. It sends when the signal is back.' };
 const TICK_NOTE_MS = 6000;
 function tickNote(id, index, text) {
   const key = id + '|' + index;
@@ -112,11 +134,15 @@ function tickPaid(id, index, json) {
     if (pr && typeof pr.xp === 'number') pr.xp += gained;
     if (pr && pr.today && typeof pr.today.xp === 'number') pr.today.xp += gained;
   }
-  tickNote(id, index, ['Saved.', gained ? '+' + gained + ' XP.' : '', up ? 'Rank up: ' + up.name + '.' : ''].filter(Boolean).join(' '));
-  if (up) load(true);
+  const key = id + '|' + index;
+  const saved = ['Saved.', gained ? '+' + gained + ' XP.' : ''].filter(Boolean).join(' ');
+  _savedLine.set(key, saved);
+  _unsent.delete(key);
+  _tickNotes.delete(key);   // a note about waiting or sending is out of date now
+  if (up) { tickNote(id, index, saved + ' Rank up: ' + up.name + '.'); load(true); } else drawQuiet();
 }
 const _sync = makeTickSync((() => { try { return localStorage; } catch { return null; } })(), sendTick, tickPaid);
-if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', () => { try { _sync.retryAll(); } catch { /* the next load tries again */ } });
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', () => { try { _sync.retryAll().then(() => markUnsent(_sync.queuedCards().concat([..._unsent].map(k => k.slice(0, k.lastIndexOf('|')))))).catch(() => {}); } catch { /* the next load tries again */ } });
 const _effOpen = new Set();
 let _den = false;
 const _whys = new Map();
@@ -442,7 +468,7 @@ function tickBox(cardId, index, li, on) {
       _place.setTick(cardId, index, false); paint(false); return;   // it never left the phone: clearing it is true
     }
     _place.setTick(cardId, index, true);   // the tick shows at once and is kept on the phone
-    _sync.tick(cardId, index).catch(() => {});   // the send is never waited for
+    _sync.tick(cardId, index).then(() => markUnsent([cardId])).catch(() => {});   // the send is never waited for
     paint(true);
   });
   return b;
@@ -456,8 +482,8 @@ function stepsList(steps, terms, seen, cardId) {
     const detail = stepDetail(s);
     const li = terms && terms.size ? richText('li', '', p.text, terms) : el('li', '', p.text);
     if (cardId) li.prepend(tickBox(cardId, i, li, ticked.has(i)));
-    const note = cardId ? _tickNotes.get(cardId + '|' + i) : '';
-    if (note) li.append(el('small', 'dk-tickline', note));
+    const line = cardId ? tickLine(cardId, i) : null;
+    if (line) li.append(el('small', line.cls, line.text));
     if (detail.length) {
       const d = el('details', 'dk-sd');
       d.append(el('summary', '', 'Details'));
@@ -1097,6 +1123,9 @@ export function doneRow(d) {
   return row;
 }
 
+/** The address and the sign-in token the sends use, for the tests (the page sets them through initDesk). */
+export const setSendOptions = options => { _o = { ..._o, ...options }; };
+
 /** The words of the last toast, for the tests. */
 export const lastToast = () => (_toast ? _toast.text : '');
 
@@ -1330,7 +1359,7 @@ function syncTicks(data) {
   if (data.steps_done && typeof data.steps_done === 'object') {
     cards.forEach(c => { const have = _place.ticked(c.id); _sync.shown(c.id, have).forEach(n => { if (!have.has(n)) _place.setTick(c.id, n, true); }); });
   }
-  _sync.flush().catch(() => {});
+  _sync.flush().then(() => markUnsent(cards.map(c => c.id))).catch(() => {});
 }
 
 async function doLoad(force) {

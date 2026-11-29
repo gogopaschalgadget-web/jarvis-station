@@ -219,7 +219,7 @@ test('the Desk wiring: every tick and untick goes through the sync, the send has
   assert.match(desk, /new AbortController\(\)/);
   assert.match(desk, /setTimeout\(\(\) => \{ try \{ if \(ctl\) ctl\.abort\(\)/);
   assert.match(desk, /_place\.setTick\(cardId, index, true\);/);
-  assert.match(desk, /_sync\.tick\(cardId, index\)\.catch\(\(\) => \{\}\);/);
+  assert.match(desk, /_sync\.tick\(cardId, index\)\.then\(\(\) => markUnsent\(\[cardId\]\)\)\.catch\(\(\) => \{\}\);/);
   assert.match(desk, /if \(u\.kept\) \{ paint\(true\); tickNote\(cardId, index, TICK_KEPT\[u\.why\] \|\| TICK_KEPT\.waiting\); return; \}/);
   assert.match(desk, /_place\.setTick\(cardId, index, false\); paint\(false\); return;/);
   assert.match(desk, /_sync\.retryAll\(\)/);
@@ -227,7 +227,7 @@ test('the Desk wiring: every tick and untick goes through the sync, the send has
   assert.match(desk, /_place\.clearCard\(id\); _sync\.clearCard\(id\);/);
   assert.match(desk, /_sync\.prune\(open\); syncTicks\(data\);/);
   assert.match(desk, /_sync\.reconcile\(data\.steps_done, cards\)\.forEach/);
-  assert.match(desk, /window\.addEventListener\('online', \(\) => \{ try \{ _sync\.retryAll\(\);/);
+  assert.match(desk, /window\.addEventListener\('online', \(\) => \{ try \{ _sync\.retryAll\(\)\.then\(\(\) => markUnsent/);
   assert.match(desk, /try \{ _sync\.forget\(\); \}/);
   assert.match(app, /try \{ forgetPlace\(\); \}/, 'sign-out calls forgetPlace, which also forgets the ticks');
   assert.ok(sw.includes("'js/cas-ticks.js'"), 'the new module is in the offline list');
@@ -283,10 +283,10 @@ test('SHOULD 3: the step answer is used: onPaid gets xp_gained and rank_up, and 
   assert.match(desk, /function tickPaid\(id, index, json\)/);
   assert.match(read('js/cas-effort.js'), /pv\.xp = Math\.max\(0, pv\.xp - gained\)/);
   assert.match(desk, /pr\.xp \+= gained/);
-  assert.match(desk, /\['Saved\.', gained \? '\+' \+ gained \+ ' XP\.' : '', up \? 'Rank up: ' \+ up\.name \+ '\.' : ''\]/);
-  assert.match(desk, /if \(up\) load\(true\);/);
+  assert.match(desk, /\['Saved\.', gained \? '\+' \+ gained \+ ' XP\.' : ''\]/);
+  assert.match(desk, /if \(up\) \{ tickNote\(id, index, saved \+ ' Rank up: ' \+ up\.name \+ '\.'\); load\(true\); \} else drawQuiet\(\);/);
   assert.match(desk, /makeTickSync\([^\n]*sendTick, tickPaid\)/);
-  assert.match(desk, /li\.append\(el\('small', 'dk-tickline', note\)\)/, 'set as text, never as markup');
+  assert.match(desk, /li\.append\(el\('small', line\.cls, line\.text\)\)/, 'set as text, never as markup');
   assert.doesNotMatch(desk.slice(desk.indexOf('function tickPaid'), desk.indexOf('const _sync')), /innerHTML|insertAdjacentHTML/);
 });
 
@@ -375,7 +375,7 @@ test('FIX 1: "Already saved" is only said after a server answer accepted the ste
   assert.deepEqual(s.untick('c', 0), { kept: true, why: 'saved' }, 'only now has a server answer accepted it');
   const desk = read('js/cas-desk.js');
   assert.match(desk, /saved: 'Already saved\. Done counts every step\.'/);
-  assert.match(desk, /waiting: 'Waiting to save\. It will be sent when you are back online\.'/);
+  assert.match(desk, /waiting: 'Not sent yet\. It sends when the signal is back\.'/);
   assert.match(desk, /air: 'Saving now\. Done counts every step\.'/);
   assert.doesNotMatch(desk.slice(desk.indexOf('function tickBox'), desk.indexOf('function stepsList')), /TICK_KEPT\.saved/, 'the untick tap never claims saved by itself');
 });
