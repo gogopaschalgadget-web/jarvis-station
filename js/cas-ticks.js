@@ -100,10 +100,13 @@ export function makeTickSync(storage, send, onPaid, onOff) {
     const list = Array.isArray(json.steps_done) ? json.steps_done.filter(n => Number.isInteger(n)) : null;
     const told = outcome => { if (typeof onOff === 'function') { try { onOff(id, i, outcome); } catch { /* a line on screen never undoes anything */ } } };
     const forgetTick = () => { sentOk.delete(tkey); attempted.delete(tkey); tries.delete(tkey); dead.delete(tkey); };
+    const okey = keyOf(id, i, 'off');
+    if (res && (res.ok || permanentRefusal(res.status, json))) tries.delete(okey);   // an answer settles this untick: the next one starts with fresh tries
     if (res && res.ok) {
       odrop(id, i);
       if (json.unticked === true) {
         server.set(id, new Set(list || [...(server.get(id) || [])].filter(n => n !== i)));
+        if (list) for (const k of [...sentOk]) { const at = k.lastIndexOf('|'); if (k.slice(0, at) === id && !list.includes(Number(k.slice(at + 1)))) sentOk.delete(k); }   // the answer is the server's word on every step of this card
         forgetTick(); save();
         told({ kind: 'done', json });
       } else {   // an older server took it for a tick: the step is still ticked there

@@ -83,8 +83,9 @@ test('U1: the server line is used as sent, and plain "Unticked." when it sends n
 test('U1: the card follows steps_done from the answer', async () => {
   await saveTick('u1d', 0, [0]);
   await saveTick('u1d', 1, [0, 1]);
-  assert.equal(shown(draw('u1d'), 1), 'true');
-  reply = () => okJson({ ok: true, steps_done: [1], xp_gained: 0, rank_up: null, unticked: true, xp_paid: false, line: 'Unticked.' });
+  await saveTick('u1d', 2, [0, 1, 2]);
+  assert.deepEqual([0, 1, 2].map(i => shown(draw('u1d'), i)), ['true', 'true', 'true']);
+  reply = () => okJson({ ok: true, steps_done: [1], xp_gained: 0, rank_up: null, unticked: true, xp_paid: false, line: 'Unticked.' });   // the server holds only step 2 now (step 3 was unticked elsewhere)
   boxOf(draw('u1d'), 0).fire('click'); await wait(60);
   const ol = draw('u1d');
   assert.deepEqual([shown(ol, 0), shown(ol, 1), shown(ol, 2)], ['false', 'true', 'false']);
@@ -174,15 +175,14 @@ test('U1: waiting ticks and unticks go out in the order he made them, and a fail
   const send = async b => { sent.push(b); if (!up) return { ok: false, status: 0, json: {} }; return b.state === 'off' ? { ok: true, status: 200, json: { ok: true, unticked: true, steps_done: [], line: 'Unticked.' } } : { ok: true, status: 200, json: { ok: true, steps_done: [b.index], xp_gained: 0 } }; };
   const s = makeTickSync(memStorage(), send);
   s.reconcile({ c: [0] }, [{ id: 'c', ticks: [] }]);    // the server holds c:0
-  const a = s.untick('c', 0);                           // untick 0 (waits: offline)
-  await a.done;
+  s.tick('c', 1); await wait(5);                        // tick 1 waits first (offline)
   assert.equal(sent.length, 1, 'one try only: the failure stops the pass');
-  s.tick('c', 1); await wait(5);                        // tick 1 queued behind it
-  s.tick('c', 2); await wait(5);
-  assert.deepEqual(sent.map(b => [b.index, b.state || 'on']), [[0, 'off'], [0, 'off'], [0, 'off']], 'every pass starts with the oldest and goes no further while it fails');
+  await s.untick('c', 0).done;                          // then the untick of 0
+  s.tick('c', 2); await wait(5);                        // then tick 2
+  assert.ok(sent.every(b => b.index === 1 && !b.state), 'every pass starts with the oldest and goes no further while it fails');
   up = true; sent.length = 0;
   await s.retryAll();
-  assert.deepEqual(sent.map(b => [b.index, b.state || 'on']), [[0, 'off'], [1, 'on'], [2, 'on']]);
+  assert.deepEqual(sent.map(b => [b.index, b.state || 'on']), [[1, 'on'], [0, 'off'], [2, 'on']], 'the order he made them in');
   assert.equal(s.queuedOff('c').size, 0); assert.equal(s.queued('c').size, 0);
 });
 
@@ -296,4 +296,17 @@ test('U3: "I want to work on this" opens "Slide to work on this"; Stuck keeps th
   freshDocument();
   assert.equal(find(desk.stuckSheet('why', () => {}, () => {}), 'dk-slidelabel').textContent, 'Slide to send to Cas');
   assert.match(read('js/cas-desk.js'), /slideLabel\('want'\)/);
+});
+
+test('U1: every settled untick starts the next one with fresh tries, so many tick and untick rounds never leave an untick that cannot be sent', async () => {
+  let down = false; const sent = [];
+  const s = makeTickSync(memStorage(), async b => { sent.push(b); if (down) return { ok: false, status: 0, json: {} }; return b.state === 'off' ? { ok: true, status: 200, json: { ok: true, unticked: true, steps_done: [], line: 'Unticked.' } } : { ok: true, status: 200, json: { ok: true, steps_done: [b.index], xp_gained: 0 } }; });
+  for (let n = 0; n < 5; n++) { await s.tick('c', 0); await s.untick('c', 0).done; }
+  assert.equal(sent.filter(b => b.state === 'off').length, 5);
+  await s.tick('c', 0);
+  down = true; await s.untick('c', 0).done;
+  down = false; sent.length = 0;
+  await s.retryAll();
+  assert.deepEqual(sent, [{ id: 'c', index: 0, state: 'off' }]);
+  assert.equal(s.queuedOff('c').size, 0);
 });
