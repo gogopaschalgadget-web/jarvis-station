@@ -206,3 +206,15 @@ test('stuckSheet is the same sheet as before, now built by the generic one with 
   assert.equal(find(s, 'dk-slidelabel').textContent, 'Slide to send to Cas');
   assert.equal(find(s, 'dk-sheetq').textContent, '“why”');
 });
+
+test('mixed versions: rows from the old server (no card id, no undo fields) give a line with no Undo and no new text, and the choice POST body keeps its old shape', () => {
+  freshDocument();
+  const old = { key: 'item:z', title: 'Old row', project: 'p', date: '2026-11-20', answer: 'Yes', first_seen: 1, links: [] };
+  const [line] = desk.doneList({ done_log: [old] });
+  assert.deepEqual([line.id, line.undoable, line.undoneAt, line.answerWords, line.fromOrchestrator], [null, false, null, '', false]);
+  const row = desk.doneRow(line);
+  assert.equal(find(row, 'dk-undo'), undefined);
+  assert.equal(walk(row).some(n => /Undone|Recorded by the orchestrator|Your answer/.test(n.textContent)), false);
+  assert.match(read('js/cas-desk.js'), /answer\(item\.id, 'choice', \{ choice: i, why \}\)/);
+  assert.match(read('js/cas-desk.js'), /answer\(item\.id, 'done', \{ why \}\)/);
+});
