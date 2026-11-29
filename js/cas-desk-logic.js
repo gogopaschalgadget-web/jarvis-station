@@ -221,3 +221,12 @@ export function heldCards(data) {
 /** Desk sub tabs in order; the first one is also the tab that opens with the Desk. */
 export const DESK_SUBS = [['bulletin', 'Bulletin Board'], ['desk', 'Work Desk'], ['orders', 'Orders'], ['dashboard', 'Dashboard']];
 export const LANDING_SUB = DESK_SUBS[0][0];
+
+export const ORCHESTRATOR_NOTE = 'Recorded by the orchestrator from your typed words. Tell the orchestrator to change it.';
+
+/** The line under a log line whose answer was taken back: the time of the undo (the phone's clock, short) and the plain XP fact. A bad time reads as no time. */
+export function undoneLine(at) {
+  const d = typeof at === 'number' && Number.isFinite(at) ? new Date(at * 1000) : null;
+  const when = d && !Number.isNaN(d.getTime()) ? ' ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
+  return 'Undone' + when + '. The XP it paid stays; answering again pays nothing extra.';
+}

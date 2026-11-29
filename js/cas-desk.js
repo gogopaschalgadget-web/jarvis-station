@@ -1,6 +1,6 @@
 // cas-desk.js - the Desk tab: every open card is a mission. Server text goes in with textContent only.
 
-import { renderBulletin, initOrders, loadOrders, addRow, loadDashboard, renderOrders, renderDashboard, dashLoops, ordersPill, typingInOrders } from './cas-orders.js?v=cas120';
+import { renderBulletin, initOrders, loadOrders, addRow, loadDashboard, renderOrders, renderDashboard, dashLoops, ordersPill, typingInOrders } from './cas-orders.js?v=cas127';
 import { syncLook } from './cas-themes.js?v=cas111';
 import { barAnimates } from './cas-reveal-logic.js?v=cas117';
 import { initReveal, scheduleReveal, cancelReveal, pollReveals, revealWaiting } from './cas-reveal.js?v=cas117';
@@ -14,8 +14,9 @@ import { showRankUp } from './cas-rankup.js?v=cas104';
 import { initGallery, invalidateGallery } from './cas-gallery.js?v=cas117';
 import { stillFor, startPicture, watchMachines, machineName } from './cas-machines.js?v=cas104';
 import { tileArt, PLACES, ROWS, BENCH, tileBuckets, loopsFor, lampFor, tileAfterJump, viewFor } from './cas-places.js?v=cas104';
-import { makeArranger } from './cas-arrange.js?v=cas126';
-import { openIds, returnDay, LANDING_SUB, DESK_SUBS, unseenLinks, SHOWN, rankItems, itemsById, orderedIds, moveTo, stepBy, dropIndex, pinnedAfterMove, stepParts, stepDetail, termMap, textParts, plainItem, cleanSources, holdUntil, holdDates, serverDay, heldCards, dayWords, HOLD_REASONS, isHttps, linkHost, linkAction, deskRows, casMessage } from './cas-desk-logic.js?v=cas93';
+import { slideSheet, confirmThen } from './cas-slide.js?v=cas127';
+import { makeArranger } from './cas-arrange.js?v=cas127';
+import { openIds, returnDay, LANDING_SUB, DESK_SUBS, unseenLinks, SHOWN, rankItems, itemsById, orderedIds, moveTo, stepBy, dropIndex, pinnedAfterMove, stepParts, stepDetail, termMap, textParts, plainItem, undoneLine, ORCHESTRATOR_NOTE, cleanSources, holdUntil, holdDates, serverDay, heldCards, dayWords, HOLD_REASONS, isHttps, linkHost, linkAction, deskRows, casMessage } from './cas-desk-logic.js?v=cas127';
 import { normalizeBlueprints, blueprintView, ideasForPlace, dependsTitles, STATE_WORDS, makeWanter, makeAskLog, askedLine, OPEN_STATES, ideaArt, drawerPlan } from './cas-blueprints.js?v=cas97';
 
 export { rankItems, actions, stuckSheet, whyInput };
@@ -28,7 +29,7 @@ const TIMEOUT_MS = 15_000;
 const TOAST_MS = 8_000;
 const RERANK_S = 120;
 const KIND = { decide: 'Decide', confirm: 'Confirm', review: 'Review', 'do-by-hand': 'Do by hand', update: 'Update' };
-const SAY = { 429: 'Too many changes in a minute. Wait a moment.', 409: 'The list changed. It is reloaded.' };
+const SAY = { 0: 'Could not reach the server. Nothing was changed.', 429: 'Too many changes in a minute. Wait a moment.', 409: 'The list changed. It is reloaded.' };
 
 let _o = { apiBase: '', getToken: () => '', openTab: () => {}, openThread: () => {}, openCas: () => {}, send: null };
 let _panel = null;
@@ -125,13 +126,27 @@ function button(cls, text, fn) {
 
 export function doneList(data) {
   const log = data && data.done_log;
-  if (Array.isArray(log)) return log.map(d => ({ title: d.title, project: d.project, note: [d.date, d.answer ? shorten(d.answer, 110) : ''].filter(Boolean).join(' · '), seen: d.first_seen || 0, earned: earnedTag(d), tap: doneTapLine(d) }));
+  if (Array.isArray(log)) return log.map(d => ({ title: d.title, project: d.project, note: [d.date, d.answer ? shorten(d.answer, 110) : ''].filter(Boolean).join(' · '), seen: d.first_seen || 0, earned: earnedTag(d), tap: doneTapLine(d), ...undoFacts(d) }));
   const feed = data && data.feed;
   const out = ((feed && feed.done_since_last_look) || []).map(d => ({ title: d.title, project: d.project, note: '', seen: 0, earned: earnedTag(d), tap: doneTapLine(d) }));
   ((feed && feed.items) || []).filter(i => i.status !== 'open').forEach(i => {
     out.push({ title: i.title, project: i.project, note: i.status === 'done' ? 'Done' : 'Answered' + (i.answer ? ': ' + shorten(i.answer, 110) : ''), seen: 0 });
   });
   return out;
+}
+
+/** What a done-log line knows about its card, from the server: the card id, the tap that answered it, whether that tap can be undone, and when it was. Anything else reads as nothing. */
+function undoFacts(d) {
+  const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const ev = d && d.answer_event && typeof d.answer_event === 'object' ? d.answer_event : null;
+  return {
+    id: typeof d.card_id === 'string' && d.card_id ? d.card_id : null,
+    undoable: d.undoable === true && !!(typeof d.card_id === 'string' && d.card_id),
+    undoneAt: d.undone && typeof d.undone === 'object' ? num(d.undone.at) : null,
+    answerWords: ev ? (ev.kind === 'done' ? 'Done' : String(ev.choice || 'Answered')) : '',
+    answerWhy: ev && typeof ev.why === 'string' ? ev.why : '',
+    fromOrchestrator: d.source === 'orchestrator' && !ev,
+  };
 }
 
 function lastLook() { try { return Number(localStorage.getItem('desk-last-look')) || 0; } catch { return 0; } }
@@ -182,7 +197,7 @@ function say(text, undo) {
 }
 
 async function answer(id, kind, extra = {}) {
-  if (_busy.has(id)) return;
+  if (_busy.has(id)) return false;
   _busy.add(id);
   if (kind === 'done') { try { await _sync.settle(id); } catch { /* waiting ticks never block Done */ } }
   const res = await post('/answer', { id, kind, ...extra });
@@ -190,7 +205,7 @@ async function answer(id, kind, extra = {}) {
   if (!res.ok) {
     say(SAY[res.status] || (typeof res.json.detail === 'string' && res.status === 422 ? res.json.detail.replace(/^./, c => c.toUpperCase()) + '.' : 'Not saved. Try again.'));
     if (res.status === 422 || res.status === 409) load(true);
-    return;
+    return false;
   }
   _whys.delete(id);
   _need.delete(id);
@@ -200,8 +215,16 @@ async function answer(id, kind, extra = {}) {
   const up = rankUpOf(res.json);
   if (kind === 'done') scheduleReveal(id); else if (kind === 'undo') cancelReveal(id);
   if (kind === 'done' || kind === 'choice') { try { cheer(res.json.xp_gained); loadCreature(true).then(() => { if (_panel) drawQuiet(); }); } catch { /* a nicety */ } }
-  say(kind === 'undo' ? 'Undone.' : [res.json.line || 'Saved.', xp, up ? 'Rank up: ' + up.name + '.' : ''].filter(Boolean).join(' '), undoable ? () => answer(id, 'undo') : null);
+  say(kind === 'undo' ? 'Undone. Back on your list.' : [res.json.line || 'Saved.', xp, up ? 'Rank up: ' + up.name + '.' : ''].filter(Boolean).join(' '), undoable ? () => answer(id, 'undo') : null);
   await load(true);
+  return true;
+}
+
+const ask = (title, quote, note, label) => ({ title, quote, note, label: label || 'Slide to confirm' });
+/** Take an answer back, from a card, the Answered fold or a Done log line: the slide first; then the card is back in the list, opened, with nothing chosen. */
+function undoWithSlide(id, title, said) {
+  confirmThen(ask('Take this answer back?', (title || words(id)) + (said ? ': ' + said : ''), 'The card goes back on your list with nothing chosen. The XP it paid stays; answering again pays nothing extra.', 'Slide to undo'),
+    async () => { if (await answer(id, 'undo')) openCard(id); });
 }
 
 const _holdWhy = new Map();
@@ -214,6 +237,12 @@ let _holdFor = null;
 let _holdPick = false;
 const _holdDate = new Map();
 let _heldOpen = false;
+
+/** The slide comes after the reason is known: a missing reason is asked for first, and only a full slide sends the hold. */
+function holdConfirm(id, until, when) {
+  if (!(_holdWhy.get(id) || '').trim()) { holdCard(id, until); return; }
+  confirmThen(ask('Hold this card?', words(id) + ': ' + (_holdWhy.get(id) || '').trim(), 'It leaves your list and comes back ' + when + '.', 'Slide to hold'), () => holdCard(id, until));
+}
 
 async function holdCard(id, until) {
   const reason = (_holdWhy.get(id) || '').trim();
@@ -451,40 +480,8 @@ function stuckNoteBox(b) {
 }
 
 function stuckSheet(question, onConfirm, onCancel) {
-  const wrap = el('div', 'dk-sheetwrap');
-  const scrim = el('div', 'dk-scrim');
-  scrim.addEventListener('click', onCancel);
-  const sheet = el('div', 'dk-sheet');
-  sheet.setAttribute('role', 'dialog');
-  sheet.setAttribute('aria-label', 'Send this to Cas');
-  const track = el('div', 'dk-slide');
-  track.setAttribute('role', 'slider');
-  track.setAttribute('aria-label', 'Slide to send to Cas');
-  track.setAttribute('aria-valuemin', '0');
-  track.setAttribute('aria-valuemax', '100');
-  track.setAttribute('aria-valuenow', '0');
-  track.tabIndex = 0;
-  const knob = el('div', 'dk-knob', '\u2192');
-  track.append(knob, el('span', 'dk-slidelabel', 'Slide to send to Cas'));
-  let sent = false;
-  let startX = null;
-  const travel = () => Math.max(1, track.clientWidth - knob.clientWidth - 8);
-  const place = f => { knob.style.transform = `translateX(${Math.round(f * travel())}px)`; track.setAttribute('aria-valuenow', String(Math.round(f * 100))); };
-  const finish = fraction => {
-    if (sent) return;
-    if (slideDone(fraction)) { sent = true; place(1); onConfirm(); } else place(0);
-  };
-  knob.addEventListener('pointerdown', e => { startX = e.clientX; if (knob.setPointerCapture) knob.setPointerCapture(e.pointerId); e.preventDefault(); });
-  knob.addEventListener('pointermove', e => { if (startX != null) place(slideFraction(e.clientX - startX, travel())); });
-  knob.addEventListener('pointerup', e => { if (startX == null) return; const f = slideFraction(e.clientX - startX, travel()); startX = null; finish(f); });
-  knob.addEventListener('pointercancel', () => { startX = null; place(0); });
-  track.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'ArrowRight') { e.preventDefault(); finish(1); } });
-  sheet.append(el('div', 'dk-grab'), el('h4', 'dk-sheeth', 'Send this to Cas?'), el('p', 'dk-sheetq', '\u201c' + question + '\u201d'),
-    el('p', 'dk-sheetnote', 'Cas will write repair missions for this card. Cas never spends money; a question about cost only gets an explanation.'),
-    track, button('dk-link dk-sheetcancel', 'Cancel', onCancel));
-  wrap.append(scrim, sheet);
-  wrap.slide = finish;
-  return wrap;
+  return slideSheet({ title: 'Send this to Cas?', aria: 'Send this to Cas', quote: '\u201c' + question + '\u201d',
+    note: 'Cas will write repair missions for this card. Cas never spends money; a question about cost only gets an explanation.', label: 'Slide to send to Cas' }, onConfirm, onCancel);
 }
 
 function openStuckSheet(item, why) {
@@ -512,19 +509,19 @@ function actions(item, stuckNow, kidsNode) {
     const heldShown = stuckNow.held && !(st.box && heldRepeated(st.box.note, stuckNow.held));
     [said && el('p', 'dk-stuckline said', said), noteBox, statusLine && el('p', 'dk-stuckline ' + st.kind, statusLine),
       heldShown && el('p', 'dk-heldline', stuckNow.held), kidsNode].filter(Boolean).forEach(part => box.append(part));   // reads in the order it happened: what you said, what Cas did, the missions
-    box.append(button('dk-act', 'Unstuck', () => answer(item.id, 'unstuck')), el('p', 'dk-note dk-actnote', UNSTUCK_NOTE));
+    box.append(button('dk-act', 'Unstuck', () => confirmThen(ask('Take it off Stuck?', item.title, UNSTUCK_NOTE, 'Slide to unstick'), () => answer(item.id, 'unstuck'))), el('p', 'dk-note dk-actnote', UNSTUCK_NOTE));
     return box;
   }
   const hasChoices = item.choices && item.choices.length;
   if (hasChoices) {
     const list = el('div', 'dk-choices');
-    item.choices.forEach((c, i) => list.append(button('dk-choice', c.label, () => answer(item.id, 'choice', { choice: i, why: text() }))));
+    item.choices.forEach((c, i) => list.append(button('dk-choice', c.label, () => { const why = text(); confirmThen(ask('Send this answer?', c.label + (why ? ' (' + why + ')' : ''), item.title, 'Slide to send'), () => answer(item.id, 'choice', { choice: i, why })); })));
     box.append(list);
   }
   box.append(whyInput(item.id, hasChoices ? 'Why, or what is in the way' : 'If stuck: what is in the way?'));
   if (_need.has(item.id)) box.append(el('p', 'dk-needline', 'Say in a line what is in the way, then press Stuck.'));
   const row = el('div', 'dk-row2');
-  if (!hasChoices) row.append(button('dk-act done', 'Done', () => answer(item.id, 'done', { why: text() })));
+  if (!hasChoices) row.append(button('dk-act done', 'Done', () => { const why = text(); confirmThen(ask('Mark this done?', item.title + (why ? ' (' + why + ')' : ''), 'It counts as finished and pays its XP.', 'Slide to finish'), () => answer(item.id, 'done', { why })); }));
   row.append(button('dk-act', 'Stuck', () => {
     if (!text()) { _need.add(item.id); draw(); const n = _panel.querySelector(`[data-id="${CSS.escape(item.id)}"] .dk-whyin`); if (n) n.focus(); return; }
     openStuckSheet(item, text());
@@ -566,7 +563,7 @@ function kidCard(item, done, stuckNow, parent, why, chip) {
   });
   if (item.summary) k.append(el('p', 'dk-sum', item.summary));
   if (item.cas_prompt) {
-    k.append(button('dk-act cas', 'Send to Cas', () => sendToCas(item, parent, why)), el('p', 'dk-note dk-actnote', SEND_NOTE));
+    k.append(button('dk-act cas', 'Send to Cas', () => confirmThen(ask('Send this to Cas?', item.title, SEND_NOTE + ' A message cannot be unsent.', 'Slide to send to Cas'), () => sendToCas(item, parent, why))), el('p', 'dk-note dk-actnote', SEND_NOTE));
     return k;
   }
   const seen = new Set();
@@ -596,8 +593,8 @@ function holdSheet(item) {
   const day = serverDay(_data);
   const dates = holdDates(day);
   const row = el('div', 'dk-row2');
-  row.append(button('dk-act', 'Back tomorrow', () => holdCard(id, holdUntil('tomorrow', day))));
-  row.append(button('dk-act', 'This weekend', () => holdCard(id, holdUntil('weekend', day))));
+  row.append(button('dk-act', 'Back tomorrow', () => holdConfirm(id, holdUntil('tomorrow', day), 'tomorrow')));
+  row.append(button('dk-act', 'This weekend', () => holdConfirm(id, holdUntil('weekend', day), 'at the weekend')));
   row.append(button('dk-act', 'Pick a date', () => { _holdPick = !_holdPick; draw(); }));
   box.append(row);
   if (holdUntil('weekend', day) === dates.today) box.append(el('p', 'dk-hold', 'It is the weekend, so This weekend means back tomorrow.'));
@@ -606,7 +603,7 @@ function holdSheet(item) {
     const d = el('input', 'dk-whyin'); d.type = 'date'; d.min = dates.today; d.max = dates.max; d.value = _holdDate.get(id) || dates.today;
     d.addEventListener('change', () => _holdDate.set(id, d.value));
     d.addEventListener('click', e => e.stopPropagation());
-    pick.append(d, button('dk-act', 'Back on this day', () => { const u = holdUntil('date', day, d.value); if (u) holdCard(id, u); else say('Pick a day from today to 90 days ahead.'); }));
+    pick.append(d, button('dk-act', 'Back on this day', () => { const u = holdUntil('date', day, d.value); if (u) holdConfirm(id, u, 'on the day you picked'); else say('Pick a day from today to 90 days ahead.'); }));
     box.append(pick);
   }
   box.append(button('dk-notoday', 'Cancel', () => { _holdFor = null; _holdPick = false; draw(); }));
@@ -623,7 +620,7 @@ function heldStrip(list) {
     row.dataset.held = h.id;
     row.append(el('span', '', h.title || words(h.id)));
     row.append(el('small', '', [h.back ? 'Back ' + dayWords(h.back) : '', h.reason].filter(Boolean).join(' · ')));
-    row.append(button('dk-link', 'Unhold', () => unhold(h.id)));
+    row.append(button('dk-link', 'Unhold', () => confirmThen(ask('Put this card back?', h.title || words(h.id), 'It comes back on your list now.', 'Slide to put back'), () => unhold(h.id))));
     box.append(row);
   });
   return box;
@@ -759,7 +756,7 @@ function ideaDetail(idea, list) {
   if (idea.needs) { const p = el('p', ''); p.append(el('b', '', 'Needs from Chris: '), document.createTextNode(idea.needs)); box.append(p); }
   const deps = dependsTitles(idea, list);
   if (deps.length) { const p = el('p', ''); p.append(el('b', '', 'Depends on: '), document.createTextNode(deps.join(', '))); box.append(p); }
-  if (OPEN_STATES.includes(idea.state)) box.append(button('dk-act bp-want', _wanter.isBusy() ? 'Sending...' : _wanter.label(idea), () => _wanter.tap(idea)));
+  if (OPEN_STATES.includes(idea.state)) box.append(button('dk-act bp-want', _wanter.isBusy() ? 'Sending...' : _wanter.label(idea), () => confirmThen(ask('Send this to the orchestrator?', idea.title, 'It asks to start work on this idea. It cannot be taken back.', 'Slide to send'), () => _wanter.tap(idea))));
   return box;
 }
 
@@ -876,11 +873,11 @@ function card(item, n, ctx) {
   if (pl) top.append(el('span', 'dk-reward', pl));
   if ((eff || promise) && _effOpen.has(item.id)) top.append(el('p', 'dk-effwhy', whyLine(eff, promise, !!(item.choices && item.choices.length)) || 'No reason was given for this size.'));
   const marks = el('div', 'dk-marks');
-  if (ctx.mine) { marks.append(el('span', 'dk-mark', 'Your order')); marks.append(button('dk-rel', 'Release', () => release(item.id))); }
+  if (ctx.mine) { marks.append(el('span', 'dk-mark', 'Your order')); marks.append(button('dk-rel', 'Release', () => confirmThen(ask('Release this card?', item.title, 'It goes back to the automatic order.', 'Slide to release'), () => release(item.id)))); }
   if (ctx.stuckNow && ctx.stuckNow.status && ctx.stuckNow.status.working) marks.append(el('span', 'dk-mark warn', 'Cas is working on it'));
   else if (ctx.stuckNow && ctx.stuckNow.status && ctx.stuckNow.status.kind === 'timeout') marks.append(el('span', 'dk-mark warn', 'Cas has not answered'));
   else if (ctx.stuckNow && ctx.stuckNow.status && ctx.stuckNow.status.kind === 'left') marks.append(el('span', 'dk-mark warn', 'No repair missions'));
-  if (ctx.snoozed) marks.append(el('span', 'dk-mark', 'Not today'), button('dk-rel', 'Bring back', () => answer(item.id, 'undo')));
+  if (ctx.snoozed) marks.append(el('span', 'dk-mark', 'Not today'), button('dk-rel', 'Bring back', () => confirmThen(ask('Bring this card back?', item.title, 'It comes back on your list now.', 'Slide to bring back'), () => answer(item.id, 'undo'))));
   if (ctx.stuckNow) marks.append(button('dk-stamp', 'STUCK', () => goToMissions(c, item.id)));
   if (marks.childNodes.length) top.append(marks);
   top.append(grip(item, ctx));
@@ -915,7 +912,7 @@ function card(item, n, ctx) {
   body.append(actions(item, ctx.stuckNow && { ...ctx.stuckNow, hasKids: ctx.kids.length > 0 }, ctx.stuckNow ? kidsNode : null));
   const addNode = addRow(item);
   if (addNode) body.append(addNode);
-  if (!ctx.snoozed && !ctx.stuckNow) body.append(button('dk-notoday', 'Not today', () => answer(item.id, 'notnow')));
+  if (!ctx.snoozed && !ctx.stuckNow) body.append(button('dk-notoday', 'Not today', () => confirmThen(ask('Not today?', item.title, 'The card goes off your list and comes back tomorrow.', 'Slide to hide it'), () => answer(item.id, 'notnow'))));
   if (!ctx.snoozed) body.append(_holdFor === item.id ? holdSheet(item) : button('dk-notoday', 'Hold this card', () => { _holdFor = item.id; _holdPick = false; draw(); }));
   const sources = sourcesBlock(item);
   if (sources) body.append(sources);
@@ -1026,6 +1023,54 @@ function typingInName() { const a = typeof document !== 'undefined' ? document.a
 
 /** A redraw nobody tapped for (a toast, a refresh, the creature arriving): it waits while a name is being typed, so the box is never wiped. A tap still redraws at once. */
 function drawQuiet() { if (!typingInName()) draw(); }
+
+/** One Done log line: title, project, date and answer, the XP it paid, the steps the Done tap marked, and what the server says about taking it back. Tapping the line opens the old card read only. */
+export function doneRow(d) {
+  const row = el('div', 'dk-donerow tap');
+  row.append(el('span', '', d.title));
+  if (d.project || d.note) row.append(el('small', '', [d.project ? words(d.project) : '', d.note].filter(Boolean).join(' · ')));
+  if (d.earned) row.append(el('span', 'dk-eff earned', d.earned));
+  if (d.tap) row.append(el('small', 'dk-taplog', d.tap));
+  if (d.undoneAt != null) row.append(el('small', 'dk-undone', undoneLine(d.undoneAt)));
+  if (d.fromOrchestrator) row.append(el('small', 'dk-taplog', ORCHESTRATOR_NOTE));
+  if (d.undoable) row.append(button('dk-link dk-undo', 'Undo', () => undoWithSlide(d.id, d.title, d.answerWords)));
+  row.setAttribute('role', 'button');
+  row.tabIndex = 0;
+  row.addEventListener('click', () => oldCard(d));
+  row.addEventListener('keydown', e => { if (e.key === 'Enter') oldCard(d); });
+  return row;
+}
+
+/** The words of the last toast, for the tests. */
+export const lastToast = () => (_toast ? _toast.text : '');
+
+/** An old Done log card, read only: what he answered, when it was undone, the card's own words if the feed still holds them, and the same Undo. Server text goes in as text. */
+export function oldCard(d) {
+  const wrap = el('div', 'dk-sheetwrap');
+  const scrim = el('div', 'dk-scrim');
+  const close = () => wrap.remove();
+  scrim.addEventListener('click', close);
+  const sheet = el('div', 'dk-sheet dk-oldcard');
+  sheet.setAttribute('role', 'dialog');
+  sheet.setAttribute('aria-label', 'Old card');
+  sheet.append(el('div', 'dk-grab'), el('h4', 'dk-sheeth', d.title));
+  if (d.project) sheet.append(el('p', 'dk-sheetnote', words(d.project)));
+  if (d.answerWords) sheet.append(el('p', 'dk-sheetq', 'Your answer: ' + d.answerWords + (d.answerWhy ? ' (' + d.answerWhy + ')' : '')));
+  else if (d.note) sheet.append(el('p', 'dk-sheetq', d.note));
+  const item = d.id && _data && _data.feed && Array.isArray(_data.feed.items) ? _data.feed.items.find(i => i && i.id === d.id) : null;
+  if (item && item.summary) sheet.append(el('p', 'dk-sheetnote', item.summary));
+  if (item && Array.isArray(item.steps) && item.steps.length) {
+    const ol = el('ol', 'dk-steps');
+    item.steps.forEach(st => ol.append(el('li', '', stepParts(st).text)));
+    sheet.append(ol);
+  }
+  if (d.undoneAt != null) sheet.append(el('p', 'dk-sheetnote dk-undone', undoneLine(d.undoneAt)));
+  if (d.fromOrchestrator) sheet.append(el('p', 'dk-sheetnote', ORCHESTRATOR_NOTE));
+  if (d.undoable) sheet.append(button('dk-act dk-undo', 'Undo', () => { close(); undoWithSlide(d.id, d.title, d.answerWords); }));
+  sheet.append(button('dk-link dk-sheetcancel', 'Close', close));
+  wrap.append(scrim, sheet);
+  document.body.append(wrap);
+}
 
 function draw() {
   const panel = _panel;
@@ -1187,7 +1232,7 @@ function draw() {
       const row = el('div', 'dk-donerow');
       row.append(el('span', '', x.title));
       row.append(el('small', '', [words(x.project), x.kind === 'done' ? 'Done' : x.choice, x.why].filter(Boolean).join(' · ')));
-      row.append(button('dk-link', 'Change answer', () => answer(x.id, 'undo')));
+      row.append(button('dk-link', 'Change answer', () => confirmThen(ask('Change this answer?', x.title, 'The card goes back on your list with nothing chosen. The XP it paid stays; answering again pays nothing extra.', 'Slide to change'), () => answer(x.id, 'undo'))));
       box.append(row);
     });
     wrap.append(box);
@@ -1201,14 +1246,7 @@ function draw() {
     box.open = _doneOpen;
     box.append(el('summary', '', fresh ? `Done since you last looked (${fresh} new, ${total} logged)` : `Done log (${total})`));
     box.addEventListener('toggle', () => { _doneOpen = box.open; if (box.open && _data && _data.now) setLastLook(_data.now); });
-    done.forEach(d => {
-      const row = el('div', 'dk-donerow');
-      row.append(el('span', '', d.title));
-      if (d.project || d.note) row.append(el('small', '', [d.project ? words(d.project) : '', d.note].filter(Boolean).join(' · ')));
-      if (d.earned) row.append(el('span', 'dk-eff earned', d.earned));
-      if (d.tap) row.append(el('small', 'dk-taplog', d.tap));
-      box.append(row);
-    });
+    done.forEach(d => box.append(doneRow(d)));
     wrap.append(box);
   }
   panel.scrollTop = scroll;

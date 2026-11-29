@@ -526,3 +526,8 @@ html[data-mode="professional"] .cr-tile, html[data-mode="professional"] .dk-rewa
 .ar-ctrl { flex: none; width: 48px; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
 .ar-step { width: 48px; height: 44px; min-height: 44px; padding: 0; border-radius: 10px; border: 2px solid var(--dk-brass-lo); background: linear-gradient(#e9d3a0, #cdb07a); color: #4a3010; font: 900 16px var(--dk-ui); }
 .ar-step:disabled { opacity: .35; }
+.dk-donerow.tap { cursor: pointer; }
+.dk-donerow .dk-undone { color: var(--dk-brass-hi); text-transform: none; font-weight: 700; }
+.dk-done .dk-donerow .dk-undo { display: block; margin-top: 4px; min-height: 36px; color: var(--dk-brass-hi); }
+.dk-oldcard { max-height: 85vh; overflow-y: auto; }
+.dk-oldcard .dk-steps { margin: 0 0 10px; padding-left: 20px; font: 600 14px/1.35 sans-serif; }

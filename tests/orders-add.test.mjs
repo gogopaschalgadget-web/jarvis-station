@@ -4,13 +4,15 @@ import { readFileSync } from 'node:fs';
 import { addView, addFailText, alreadyListed, onTodaysList, ADD_CAVEAT, ADD_NO_ANSWER, ON_LIST } from '../js/cas-orders-logic.js';
 
 class El {
-  constructor(tag) { this.tag = tag; this.className = ''; this.children = []; this.listeners = {}; this.attrs = {}; this.textContent = ''; this.disabled = false; this.type = ''; }
+  constructor(tag) { this.tag = tag; this.className = ''; this.children = []; this.listeners = {}; this.attrs = {}; this.textContent = ''; this.disabled = false; this.type = ''; this.style = {}; this.clientWidth = 300; }
   append(...c) { this.children.push(...c); }
   setAttribute(k, v) { this.attrs[k] = v; }
   addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
   click() { (this.listeners.click || []).forEach(f => f({ preventDefault() {}, stopPropagation() {} })); }
+  fire(t, ev = {}) { (this.listeners[t] || []).forEach(f => f({ preventDefault() {}, stopPropagation() {}, ...ev })); }
+  remove() { const i = globalThis.document.body.children.indexOf(this); if (i >= 0) globalThis.document.body.children.splice(i, 1); }
 }
-globalThis.document = { createElement: tag => new El(tag) };
+globalThis.document = { createElement: tag => new El(tag), body: new El('body') };
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 const walk = (e, fn) => { fn(e); e.children.forEach(c => c instanceof El && walk(c, fn)); };
 const all = root => { const out = []; walk(root, e => out.push(e)); return out; };
@@ -25,6 +27,7 @@ let n = 0;
 async function fresh(handler) {
   const calls = [];
   const draws = { n: 0 };
+  document.body.children.length = 0;
   globalThis.fetch = async (url, o) => { calls.push({ url, method: o.method, body: o.body ? JSON.parse(o.body) : null, auth: o.headers.Authorization, signal: o.signal }); return handler(url, o, calls.length); };
   const m = await import('../js/cas-orders.js?t=' + (++n));
   m.initOrders({ apiBase: 'https://api.test', getToken: () => 'tok', redraw: () => { draws.n++; }, showOrders() {}, openCard() {}, unavailable() {} });
@@ -32,6 +35,9 @@ async function fresh(handler) {
 }
 const tick = (ms = 10) => new Promise(r => setTimeout(r, ms));
 const addBtn = row => all(row).find(e => e.className === 'dk-add');
+/** The button now only opens the slide sheet: the add is sent when the slide is done. */
+const slideThrough = btn => { btn.click(); const sheet = document.body.children[document.body.children.length - 1]; all(sheet).find(e => e.className === 'dk-slide').fire('keydown', { key: 'Enter' }); };
+const sheetsOpen = () => document.body.children.length;
 
 test('the button shows on an open top-level card only: not on a done card, a child row, or a card already on the list', () => {
   assert.equal(addView(open('a'), false, null).show, 'button');
@@ -108,7 +114,7 @@ test('a tap sends one POST to /orders/add with {key: card id}, the device login 
   const row = t.m.addRow(open('c1'));
   assert.ok(row, 'a row for an open card');
   assert.deepEqual(texts(row), ['Add to Orders', ADD_CAVEAT]);
-  addBtn(row).click();
+  slideThrough(addBtn(row));
   await tick();
   assert.equal(t.calls.length, 1);
   assert.equal(t.calls[0].url, 'https://api.test/api/station/desk/orders/add');
@@ -157,7 +163,7 @@ test('no answer: a dropped connection says so and the same button tries again', 
   let row = t.m.addRow(open('c4'));
   assert.deepEqual(texts(row), ['Try again', ADD_CAVEAT, ADD_NO_ANSWER]);
   fail = false;
-  addBtn(row).click();
+  slideThrough(addBtn(row));
   await tick();
   assert.equal(t.calls.length, 2);
   assert.deepEqual(texts(t.m.addRow(open('c4'))), ["On today's Orders"]);
@@ -233,4 +239,18 @@ test("already in today's orders (the Station had not read the list): the card sh
   await tick();
   assert.ok(t.calls.some(c => c.url.endsWith('/orders') && c.method === 'GET'), 'the list is read again');
   assert.deepEqual(texts(t.m.addRow(open('c6'))), ["On today's Orders"]);
+});
+
+test('tapping Add to Orders only opens the slide: nothing is sent until the slide is done, and Cancel sends nothing', async () => {
+  const t = await fresh(() => json(ordersJson([ROW])));
+  const row = t.m.addRow(open('c9'));
+  addBtn(row).click();
+  await tick();
+  assert.equal(t.calls.length, 0);
+  assert.equal(sheetsOpen(), 1);
+  const sheet = document.body.children[0];
+  all(sheet).find(e => e.className === 'dk-link dk-sheetcancel').click();
+  await tick();
+  assert.equal(t.calls.length, 0);
+  assert.equal(sheetsOpen(), 0);
 });
