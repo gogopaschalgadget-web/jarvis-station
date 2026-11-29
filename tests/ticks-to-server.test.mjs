@@ -41,22 +41,23 @@ test('untick sends nothing (the server has no untick), clears a tick that never 
   assert.equal(s.shown('c', new Set()).has(1), false);
 });
 
-test('an untick of a tick that was sent, is in the air, or is held by the server is refused: the box stays ticked and nothing is sent', async () => {
+test('an untick of a tick in the air or sent with no accepted answer stays ticked and sends nothing; one the server holds is sent as an untick', async () => {
   const st = memStorage(); let release; const gate = new Promise(r => { release = r; });
-  const sent = []; const s = makeTickSync(st, async b => { sent.push(b); if (b.index === 5) await gate; return b.index === 6 ? fail(0) : ok([b.index]); });
+  const sent = []; const s = makeTickSync(st, async b => { sent.push(b); if (b.index === 5 && !b.state) await gate; if (b.state === 'off') return { ok: true, status: 200, json: { ok: true, unticked: true, steps_done: [], line: 'Unticked.' } }; return b.index === 6 ? fail(0) : ok([b.index]); });
   const air = s.tick('c', 5);                              // in the air
   assert.deepEqual(s.untick('c', 5), { kept: true, why: 'air' });
   release(); await air;
-  assert.deepEqual(s.untick('c', 5), { kept: true, why: 'saved' }, 'the server paid it');
-  assert.deepEqual([...s.shown('c', new Set([5]))], [5]);
   await s.tick('c', 6);                                    // sent, no answer: the server may hold it
   assert.deepEqual(s.untick('c', 6), { kept: true, why: 'waiting' });
   assert.deepEqual([...s.shown('c', new Set([5, 6]))], [5, 6]);
-  s.reconcile({ d: [0] }, [{ id: 'd', ticks: [] }]);      // the Desk read says the server holds d:0
-  assert.deepEqual(s.untick('d', 0), { kept: true, why: 'saved' });
-  assert.deepEqual([...s.shown('d', new Set())], [0]);
-  assert.equal(sent.length, 2, 'no send for any untick');
-  assert.equal(JSON.parse(st.m[TICK_KEY]).un.c, undefined, 'no untick is remembered for a kept tick');
+  assert.equal(sent.length, 2, 'no send for those untick taps');
+  s.clearCard('c');                                        // (the waiting tick 6 would go first, in order; that is tested in untick.test.mjs)
+  s.reconcile({ d: [5] }, [{ id: 'd', ticks: [] }]);      // the server holds d:5
+  const u = s.untick('d', 5);                              // a real untick
+  assert.equal(u.kept, false); assert.equal(u.queued, true);
+  assert.equal(s.shown('d', new Set([5])).has(5), false, 'it shows unticked at once');
+  await u.done;
+  assert.deepEqual(sent[2], { id: 'd', index: 5, state: 'off' });
 });
 
 test('the phone never shows a step unticked that the server holds, even with an old untick mark', () => {
@@ -175,9 +176,9 @@ test('finishing a card clears its queue and unticks; pruning drops cards that ar
   const st = memStorage(); const s = makeTickSync(st, async () => fail(0));
   s.reconcile({}, [{ id: 'a', ticks: [0] }, { id: 'b', ticks: [1] }]); s.untick('b', 2);
   s.clearCard('a');
-  assert.deepEqual(JSON.parse(st.m[TICK_KEY]), { v: 1, q: { b: [1] }, un: { b: [2] }, s: [['b', 1]] });
+  assert.deepEqual(JSON.parse(st.m[TICK_KEY]), { v: 1, q: { b: [1] }, un: { b: [2] }, o: {}, s: [['b', 1]] });
   s.prune(['zzz']);
-  assert.deepEqual(JSON.parse(st.m[TICK_KEY]), { v: 1, q: {}, un: {}, s: [] });
+  assert.deepEqual(JSON.parse(st.m[TICK_KEY]), { v: 1, q: {}, un: {}, o: {}, s: [] });
 });
 
 test('sign-out clears the queue and the memory; a send still in the air changes nothing when it lands', async () => {
@@ -195,11 +196,11 @@ test('nothing secret is stored: only card ids and step numbers, checked on read,
   const st = memStorage(); const { send, sent } = rig(() => fail(0));
   const s = makeTickSync(st, send);
   await s.tick('card-9', 7);
-  assert.deepEqual(JSON.parse(st.m[TICK_KEY]), { v: 1, q: { 'card-9': [7] }, un: {}, s: [['card-9', 7]] });
+  assert.deepEqual(JSON.parse(st.m[TICK_KEY]), { v: 1, q: { 'card-9': [7] }, un: {}, o: {}, s: [['card-9', 7]] });
   assert.deepEqual(Object.keys(sent[0]).sort(), ['id', 'index']);
   const dirty = cleanTickState({ v: 1, q: { 'ok-1': [1, 1, 2, -1, 'x', 99], '<b>bad</b>': [1], tok: 'abc' }, un: [1], token: 'secret' });
-  assert.deepEqual(dirty, { v: 1, q: { 'ok-1': [1, 2] }, un: {}, s: [] });
-  for (const bad of [null, 5, 'x', [], { v: 2 }]) assert.deepEqual(cleanTickState(bad), { v: 1, q: {}, un: {}, s: [] });
+  assert.deepEqual(dirty, { v: 1, q: { 'ok-1': [1, 2] }, un: {}, o: {}, s: [] });
+  for (const bad of [null, 5, 'x', [], { v: 2 }]) assert.deepEqual(cleanTickState(bad), { v: 1, q: {}, un: {}, o: {}, s: [] });
   assert.doesNotMatch(read('js/cas-ticks.js'), /getToken|Authorization|Bearer/);
 });
 
@@ -221,7 +222,7 @@ test('the Desk wiring: every tick and untick goes through the sync, the send has
   assert.match(desk, /_place\.setTick\(cardId, index, true\);/);
   assert.match(desk, /_sync\.tick\(cardId, index\)\.then\(\(\) => markUnsent\(\[cardId\]\)\)\.catch\(\(\) => \{\}\);/);
   assert.match(desk, /if \(u\.kept\) \{ paint\(true\); tickNote\(cardId, index, TICK_KEPT\[u\.why\] \|\| TICK_KEPT\.waiting\); return; \}/);
-  assert.match(desk, /_place\.setTick\(cardId, index, false\); paint\(false\); return;/);
+  assert.match(desk, /_place\.setTick\(cardId, index, false\); paint\(false\);/);
   assert.match(desk, /_sync\.retryAll\(\)/);
   assert.match(desk, /if \(kind === 'done'\) \{ try \{ await _sync\.settle\(id\); \} catch/);
   assert.match(desk, /_place\.clearCard\(id\); _sync\.clearCard\(id\);/);
@@ -285,7 +286,7 @@ test('SHOULD 3: the step answer is used: onPaid gets xp_gained and rank_up, and 
   assert.match(desk, /pr\.xp \+= gained/);
   assert.match(desk, /\['Saved\.', gained \? '\+' \+ gained \+ ' XP\.' : ''\]/);
   assert.match(desk, /if \(up\) \{ tickNote\(id, index, saved \+ ' Rank up: ' \+ up\.name \+ '\.'\); load\(true\); \} else drawQuiet\(\);/);
-  assert.match(desk, /makeTickSync\([^\n]*sendTick, tickPaid\)/);
+  assert.match(desk, /makeTickSync\([^\n]*sendTick, tickPaid, tickOff\)/);
   assert.match(desk, /li\.append\(el\('small', line\.cls, line\.text\)\)/, 'set as text, never as markup');
   assert.doesNotMatch(desk.slice(desk.indexOf('function tickPaid'), desk.indexOf('const _sync')), /innerHTML|insertAdjacentHTML/);
 });
@@ -365,19 +366,18 @@ test('choice cards: answered_by_choice true shows the server number as what a ch
   assert.match(whyLine(null, no, false), /Tapping Done pays all of it/);
 });
 
-test('FIX 1: "Already saved" is only said after a server answer accepted the step; in the air and waiting have their own true lines, and none shows the box empty', async () => {
+test('FIX 1: a tick that was sent with no answer, or is in the air, stays ticked with its own true line; only a step a server answer accepted gets an untick sent', async () => {
   let up = false; const s = makeTickSync(memStorage(), async b => (up ? ok([b.index]) : fail(0)));
   await s.tick('c', 0);                                   // offline: sent, no accepted answer
   const off = s.untick('c', 0);
   assert.deepEqual(off, { kept: true, why: 'waiting' }, 'waiting on the phone is not "saved"');
   assert.equal(s.shown('c', new Set([0])).has(0), true);
   up = true; await s.retryAll();
-  assert.deepEqual(s.untick('c', 0), { kept: true, why: 'saved' }, 'only now has a server answer accepted it');
+  assert.equal(s.untick('c', 0).queued, true, 'only now has a server answer accepted it');
   const desk = read('js/cas-desk.js');
-  assert.match(desk, /saved: 'Already saved\. Done counts every step\.'/);
+  assert.doesNotMatch(desk, /Already saved/, 'the old line is gone');
   assert.match(desk, /waiting: 'Not sent yet\. It sends when the signal is back\.'/);
   assert.match(desk, /air: 'Saving now\. Done counts every step\.'/);
-  assert.doesNotMatch(desk.slice(desk.indexOf('function tickBox'), desk.indexOf('function stepsList')), /TICK_KEPT\.saved/, 'the untick tap never claims saved by itself');
 });
 
 test('FIX 2: a Desk read that began before a tick landed does not send it again, and the server tick still shows', async () => {
@@ -391,7 +391,7 @@ test('FIX 2: a Desk read that began before a tick landed does not send it again,
   assert.equal(sent.length, 1, 'one send per accepted tick');
   assert.deepEqual(seen, [10], 'the line is made once, so +10 XP is not replaced by plain Saved');
   assert.equal(s.shown('c', new Set()).has(0), true, 'still shown as held');
-  assert.deepEqual(s.untick('c', 0), { kept: true, why: 'saved' });
+  assert.equal(s.held('c', 0), true);
 });
 
 test('NOTE 6: an untick made before the first Desk read that the server turns out to hold is reported so the screen says why the box ticked again', () => {
@@ -400,7 +400,7 @@ test('NOTE 6: an untick made before the first Desk read that the server turns ou
   assert.deepEqual(s.untick('c', 1), { kept: false });
   assert.deepEqual(s.reconcile({ c: [1] }, [{ id: 'c', ticks: [] }]), [['c', 1]]);
   assert.deepEqual(s.reconcile({ c: [1] }, [{ id: 'c', ticks: [] }]), [], 'said once');
-  assert.match(read('js/cas-desk.js'), /_sync\.reconcile\(data\.steps_done, cards\)\.forEach\(\(\[id, n\]\) => tickNote\(id, n, TICK_KEPT\.saved\)\)/);
+  assert.match(read('js/cas-desk.js'), /_sync\.reconcile\(data\.steps_done, cards\)\.forEach\(\(\[id, n\]\) => tickNote\(id, n, SERVER_HAS\)\)/);
 });
 
 test('NOTE 5: a tick answer that lands after Done closed the card moves no Desk numbers; the 6 second note time and the whole-number xp are pinned', () => {

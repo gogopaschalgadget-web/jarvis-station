@@ -139,14 +139,14 @@ test('a line that is not undoable has no Undo button; a line recorded by the orc
 
 test('after an undo the line shows the first answer AND the undo time, with the XP words', () => {
   freshDocument();
-  const row = desk.doneRow({ ...LINE, note: '2026-11-29', undoable: false, undoneAt: 1_800_000_000 });
+  const row = desk.doneRow({ ...LINE, note: '2026-11-29', undoable: false, undoneAt: 1_800_000_000, xpEarned: true });
   const texts = walk(row).map(n => n.textContent);
   assert.ok(texts.includes('Pick a colour'));
   assert.ok(texts.includes('Your answer: Yes'), 'the first answer is still on the line');
   const u = texts.find(t => /^Undone /.test(t));
   assert.match(u, /^Undone at \d{1,2}:\d{2}\s?[AP]M\. The XP it paid stays; answering again pays nothing extra\.$/);
-  assert.match(logic.undoneLine(NaN), /^Undone\. The XP it paid stays/);
-  assert.match(logic.undoneLine(1_800_000_000, 'Done'), /^Undone at .*\. The XP it paid stays; doing it again pays nothing extra\.$/);
+  assert.match(logic.undoneLine(NaN, '', true), /^Undone\. The XP it paid stays/);
+  assert.match(logic.undoneLine(1_800_000_000, 'Done', true), /^Undone at .*\. The XP it paid stays; doing it again pays nothing extra\.$/);
 });
 
 test('doneList keeps what the server says about the card, and a line without a card id is never undoable', () => {
@@ -205,7 +205,7 @@ test('stuckSheet is the same sheet as before, now built by the generic one with 
   freshDocument();
   const s = desk.stuckSheet('why', () => {}, () => {});
   assert.equal(find(s, 'dk-sheeth').textContent, 'Send this to Cas?');
-  assert.equal(find(s, 'dk-slidelabel').textContent, 'Slide to Stuck');
+  assert.equal(find(s, 'dk-slidelabel').textContent, 'Slide to send to Cas');
   assert.equal(find(s, 'dk-sheetq').textContent, '“why”');
 });
 

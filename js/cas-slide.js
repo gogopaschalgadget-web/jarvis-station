@@ -10,7 +10,9 @@ export const SLIDE_WORDS = {
 };
 /** "Slide to " plus a button's own word. A word that is not fixed (a choice, a blueprint button) is passed as text. */
 export const slideTo = word => 'Slide to ' + word;
-export const slideLabel = key => slideTo(SLIDE_WORDS[key]);
+/** The two slide labels that are not "Slide to " plus the button word: the button keeps its own words. Stuck sends the card to Cas (the label live main shows); the want button's sentence would read badly after "Slide to". */
+export const SLIDE_LABELS = { stuck: 'Slide to send to Cas', want: 'Slide to work on this' };
+export const slideLabel = key => SLIDE_LABELS[key] || slideTo(SLIDE_WORDS[key]);
 
 function node(tag, cls, text) {
   const n = document.createElement(tag);

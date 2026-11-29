@@ -232,8 +232,15 @@ export function doneNoteText(total, left) {
 export const ORCHESTRATOR_NOTE = 'Closed for you by the orchestrator from what you typed. No Undo here: ask the orchestrator.';
 
 /** The line under a log line whose answer was taken back: the time of the undo (the phone's clock, short) and the plain XP fact. A bad time reads as no time. */
-export function undoneLine(at, said) {
+export function undoneLine(at, said, paid) {
   const d = typeof at === 'number' && Number.isFinite(at) ? new Date(at * 1000) : null;
   const when = d && !Number.isNaN(d.getTime()) ? ' at ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
-  return 'Undone' + when + '. The XP it paid stays; ' + (said === 'Done' ? 'doing it again' : 'answering again') + ' pays nothing extra.';
+  return 'Undone' + when + '.' + (paid === true ? ' ' + xpStays(said) : '');
+}
+/** The XP sentence about an undo. Said only when the answer is known to have paid XP. */
+export const xpStays = said => 'The XP it paid stays; ' + (said === 'Done' ? 'doing it again' : 'answering again') + ' pays nothing extra.';
+/** The words after an undo went through: the server's own line when it sent one, else the plain words an older server gets. */
+export function undoResultLine(json) {
+  const l = json && typeof json.line === 'string' ? json.line.trim() : '';
+  return l ? l.slice(0, 240) : 'Undone. Back on your list.';
 }

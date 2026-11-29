@@ -16,7 +16,7 @@ import { stillFor, startPicture, watchMachines, machineName } from './cas-machin
 import { tileArt, PLACES, ROWS, BENCH, tileBuckets, loopsFor, lampFor, tileAfterJump, viewFor } from './cas-places.js?v=cas104';
 import { slideSheet, confirmThen, SLIDE_WORDS, slideLabel, slideTo, sheetDone, sheetFail } from './cas-slide.js?v=cas129';
 import { makeArranger } from './cas-arrange.js?v=cas128';
-import { openIds, returnDay, LANDING_SUB, DESK_SUBS, unseenLinks, SHOWN, rankItems, itemsById, orderedIds, moveTo, stepBy, dropIndex, pinnedAfterMove, stepParts, stepDetail, termMap, textParts, plainItem, undoneLine, doneNoteText, ORCHESTRATOR_NOTE, cleanSources, holdUntil, holdDates, serverDay, heldCards, dayWords, HOLD_REASONS, isHttps, linkHost, linkAction, deskRows, casMessage } from './cas-desk-logic.js?v=cas129';
+import { openIds, returnDay, LANDING_SUB, DESK_SUBS, unseenLinks, SHOWN, rankItems, itemsById, orderedIds, moveTo, stepBy, dropIndex, pinnedAfterMove, stepParts, stepDetail, termMap, textParts, plainItem, undoneLine, undoResultLine, xpStays, doneNoteText, ORCHESTRATOR_NOTE, cleanSources, holdUntil, holdDates, serverDay, heldCards, dayWords, HOLD_REASONS, isHttps, linkHost, linkAction, deskRows, casMessage } from './cas-desk-logic.js?v=cas129';
 import { normalizeBlueprints, blueprintView, ideasForPlace, dependsTitles, STATE_WORDS, makeWanter, makeAskLog, askedLine, OPEN_STATES, ideaArt, drawerPlan } from './cas-blueprints.js?v=cas97';
 
 export { rankItems, actions, stuckSheet, whyInput, stepsList };
@@ -98,7 +98,7 @@ const UNSENT = 'Not sent yet';
 function markUnsent(ids) {
   let changed = false;
   for (const id of ids) {
-    const waiting = _sync.queued(id);
+    const waiting = new Set([..._sync.queued(id), ..._sync.queuedOff(id)]);
     for (const n of waiting) { const k = id + '|' + n; if (!_unsent.has(k)) { _unsent.add(k); changed = true; } }
     for (const k of [..._unsent]) if (k.startsWith(id + '|') && !waiting.has(Number(k.slice(id.length + 1)))) { _unsent.delete(k); changed = true; }
   }
@@ -109,11 +109,15 @@ function tickLine(cardId, i) {
   const key = cardId + '|' + i;
   const note = _tickNotes.get(key);
   if (note) return { text: note, cls: 'dk-tickline' };
-  if (_sync.queued(cardId).has(i) && _unsent.has(key)) return { text: UNSENT, cls: 'dk-tickline unsent' };
+  if ((_sync.queued(cardId).has(i) || _sync.queuedOff(cardId).has(i)) && _unsent.has(key)) return { text: UNSENT, cls: 'dk-tickline unsent' };
+  if (_lasting.has(key)) return { text: _lasting.get(key), cls: 'dk-tickline' };
   if (_sync.held(cardId, i)) return { text: _savedLine.get(key) || 'Saved.', cls: 'dk-tickline' };
   return null;
 }
-const TICK_KEPT = { saved: 'Already saved. Done counts every step.', air: 'Saving now. Done counts every step.', waiting: 'Not sent yet. It sends when the signal is back.' };
+const TICK_KEPT = { air: 'Saving now. Done counts every step.', waiting: 'Not sent yet. It sends when the signal is back.' };
+const OLD_UNTICK = 'Saved. This cannot be unticked yet.';
+const SERVER_HAS = 'The server has this step ticked.';
+const _lasting = new Map();   // "id|step" -> a line that stays until he taps that step again (an older server cannot untick)
 const TICK_NOTE_MS = 6000;
 function tickNote(id, index, text) {
   const key = id + '|' + index;
@@ -141,7 +145,36 @@ function tickPaid(id, index, json) {
   _tickNotes.delete(key);   // a note about waiting or sending is out of date now
   if (up) { tickNote(id, index, saved + ' Rank up: ' + up.name + '.'); load(true); } else drawQuiet();
 }
-const _sync = makeTickSync((() => { try { return localStorage; } catch { return null; } })(), sendTick, tickPaid);
+/** The words for a server refusal: its own plain sentence with a capital and a full stop. */
+const refusalWords = detail => {
+  const t = typeof detail === 'string' ? detail.trim().replace(/\.+$/, '').slice(0, 160) : '';
+  return t ? t.replace(/^./, c => c.toUpperCase()) + '.' : 'Not saved. Try again.';
+};
+/** Make the phone's ticks for a card match what the server just said it holds (the `steps_done` of its answer); ticks still waiting to be sent stay. */
+function followServer(id, json) {
+  if (!json || !Array.isArray(json.steps_done)) return;
+  const have = _place.ticked(id);
+  const waiting = _sync.queued(id);
+  [...have].forEach(n => { if (!_sync.held(id, n) && !waiting.has(n)) _place.setTick(id, n, false); });
+  json.steps_done.forEach(n => { if (Number.isInteger(n) && !have.has(n) && !_sync.queuedOff(id).has(n)) _place.setTick(id, n, true); });
+}
+/** The server answered an untick. Done: the box is empty and the step shows the server's own line; nothing about XP is added here. Old server: it stays ticked and says so. Refused: the server's words, and the box goes back to what the server holds. */
+function tickOff(id, index, out) {
+  const key = id + '|' + index;
+  _unsent.delete(key); _tickNotes.delete(key); _lasting.delete(key);
+  if (out.kind === 'done') {
+    _savedLine.delete(key);
+    _place.setTick(id, index, false);
+    followServer(id, out.json);
+    const line = out.json && typeof out.json.line === 'string' ? out.json.line.trim().slice(0, 160) : '';
+    tickNote(id, index, line || 'Unticked.');
+    return;
+  }
+  if (out.kind === 'old') { _place.setTick(id, index, true); _lasting.set(key, OLD_UNTICK); drawQuiet(); return; }
+  _place.setTick(id, index, out.ticked);
+  tickNote(id, index, refusalWords(out.detail));
+}
+const _sync = makeTickSync((() => { try { return localStorage; } catch { return null; } })(), sendTick, tickPaid, tickOff);
 if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', () => { try { _sync.retryAll().then(() => markUnsent(_sync.queuedCards().concat([..._unsent].map(k => k.slice(0, k.lastIndexOf('|')))))).catch(() => {}); } catch { /* the next load tries again */ } });
 const _effOpen = new Set();
 let _den = false;
@@ -194,6 +227,7 @@ function undoFacts(d) {
     id: typeof d.card_id === 'string' && d.card_id ? d.card_id : null,
     undoable: d.undoable === true && !!(typeof d.card_id === 'string' && d.card_id),
     undoneAt: d.undone && typeof d.undone === 'object' ? num(d.undone.at) : null,
+    xpEarned: Number.isInteger(d.xp_earned) && d.xp_earned > 0,
     answerWords: ev ? (ev.kind === 'done' ? 'Done' : String(ev.choice || 'Answered')) : '',
     answerWhy: ev && typeof ev.why === 'string' ? ev.why : '',
     fromOrchestrator: d.source === 'orchestrator' && !ev,
@@ -273,21 +307,19 @@ async function answer(id, kind, extra = {}) {
   const up = rankUpOf(res.json);
   if (kind === 'done') scheduleReveal(id); else if (kind === 'undo') cancelReveal(id);
   if (kind === 'done' || kind === 'choice') { try { cheer(res.json.xp_gained); loadCreature(true).then(() => { if (_panel) drawQuiet(); }); } catch { /* a nicety */ } }
-  say(kind === 'undo' ? 'Undone. Back on your list.' : [res.json.line || 'Saved.', xp, up ? 'Rank up: ' + up.name + '.' : ''].filter(Boolean).join(' '), undoable ? () => answer(id, 'undo') : null);
+  say(kind === 'undo' ? undoResultLine(res.json) : [res.json.line || 'Saved.', xp, up ? 'Rank up: ' + up.name + '.' : ''].filter(Boolean).join(' '), undoable ? () => answer(id, 'undo') : null);
   await load(true);
   return true;
 }
 
 const ask = (title, quote, note, label) => ({ title, quote, note, label });
-/** What the Undo sheet says about the card afterwards: a Done answer comes back as not done, a choice comes back with no answer. The XP it paid stays either way. */
-export function undoNote(said) {
-  return said === 'Done'
-    ? 'The card goes back on your list as not done. The XP it paid stays; doing it again pays nothing extra.'
-    : 'The card goes back on your list with no answer. The XP it paid stays; answering again pays nothing extra.';
+/** What the Undo sheet says about the card afterwards: a Done answer comes back as not done, a choice comes back with no answer. The XP sentence is there only when the row or answer shows XP was earned. */
+export function undoNote(said, paid) {
+  return (said === 'Done' ? 'The card goes back on your list as not done.' : 'The card goes back on your list with no answer.') + (paid === true ? ' ' + xpStays(said) : '');
 }
 /** Take an answer back, from the Answered fold, a Done log line or the old card: always this slide, with these words; then the card is back in the list, opened. */
-function undoWithSlide(id, title, said, label = slideLabel('undo')) {
-  confirmThen(ask('Take this answer back?', (title || words(id)) + (said ? ': ' + said : ''), undoNote(said), label),
+function undoWithSlide(id, title, said, label = slideLabel('undo'), paid = false) {
+  confirmThen(ask('Take this answer back?', (title || words(id)) + (said ? ': ' + said : ''), undoNote(said, paid), label),
     async () => { if (await answer(id, 'undo')) openCard(id); });
 }
 
@@ -464,9 +496,13 @@ function tickBox(cardId, index, li, on) {
   b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation();
     if (_sync.shown(cardId, _place.ticked(cardId)).has(index)) {
       const u = _sync.untick(cardId, index);
-      if (u.kept) { paint(true); tickNote(cardId, index, TICK_KEPT[u.why] || TICK_KEPT.waiting); return; }   // the server holds it, or it is in the air or waiting to be saved: the box never shows empty
-      _place.setTick(cardId, index, false); paint(false); return;   // it never left the phone: clearing it is true
+      if (u.kept) { paint(true); tickNote(cardId, index, TICK_KEPT[u.why] || TICK_KEPT.waiting); return; }   // its tick is in the air or waiting to be saved: the box never shows empty
+      _lasting.delete(cardId + '|' + index); _tickNotes.delete(cardId + '|' + index);
+      _place.setTick(cardId, index, false); paint(false);   // one tap, no slide: the box empties now
+      if (u.queued) u.done.then(() => markUnsent([cardId])).catch(() => {});   // the server holds it: the untick is sent in order, and says Not sent yet if it cannot go
+      return;
     }
+    _lasting.delete(cardId + '|' + index);
     _place.setTick(cardId, index, true);   // the tick shows at once and is kept on the phone
     _sync.tick(cardId, index).then(() => markUnsent([cardId])).catch(() => {});   // the send is never waited for
     paint(true);
@@ -1113,9 +1149,9 @@ export function doneRow(d) {
   if (d.answerWords && !(d.answerWords === 'Done' && !d.answerWhy) && !String(d.note || '').includes(d.answerWords)) row.append(el('small', 'dk-taplog', 'Your answer: ' + d.answerWords + (d.answerWhy ? ' (' + d.answerWhy + ')' : '')));
   if (d.earned) row.append(el('span', 'dk-eff earned', d.earned));
   if (d.tap) row.append(el('small', 'dk-taplog', d.tap));
-  if (d.undoneAt != null) row.append(el('small', 'dk-undone', undoneLine(d.undoneAt, d.answerWords)));
+  if (d.undoneAt != null) row.append(el('small', 'dk-undone', undoneLine(d.undoneAt, d.answerWords, d.xpEarned)));
   if (d.fromOrchestrator) row.append(el('small', 'dk-taplog', ORCHESTRATOR_NOTE));
-  if (d.undoable) row.append(button('dk-link dk-undo', SLIDE_WORDS.undo, () => undoWithSlide(d.id, d.title, d.answerWords)));
+  if (d.undoable) row.append(button('dk-link dk-undo', SLIDE_WORDS.undo, () => undoWithSlide(d.id, d.title, d.answerWords, undefined, d.xpEarned)));
   row.setAttribute('role', 'button');
   row.tabIndex = 0;
   row.addEventListener('click', () => oldCard(d));
@@ -1149,9 +1185,9 @@ export function oldCard(d) {
     item.steps.forEach(st => ol.append(el('li', '', stepParts(st).text)));
     sheet.append(ol);
   }
-  if (d.undoneAt != null) sheet.append(el('p', 'dk-sheetnote dk-undone', undoneLine(d.undoneAt, d.answerWords)));
+  if (d.undoneAt != null) sheet.append(el('p', 'dk-sheetnote dk-undone', undoneLine(d.undoneAt, d.answerWords, d.xpEarned)));
   if (d.fromOrchestrator) sheet.append(el('p', 'dk-sheetnote', ORCHESTRATOR_NOTE));
-  if (d.undoable) sheet.append(button('dk-act dk-undo', SLIDE_WORDS.undo, () => { close(); undoWithSlide(d.id, d.title, d.answerWords); }));
+  if (d.undoable) sheet.append(button('dk-act dk-undo', SLIDE_WORDS.undo, () => { close(); undoWithSlide(d.id, d.title, d.answerWords, undefined, d.xpEarned); }));
   sheet.append(button('dk-link dk-sheetcancel', 'Close', close));
   wrap.append(scrim, sheet);
   document.body.append(wrap);
@@ -1317,7 +1353,7 @@ function draw() {
       const row = el('div', 'dk-donerow');
       row.append(el('span', '', x.title));
       row.append(el('small', '', [words(x.project), x.kind === 'done' ? 'Done' : x.choice, x.why].filter(Boolean).join(' · ')));
-      row.append(button('dk-link', SLIDE_WORDS.undoAnswer, () => undoWithSlide(x.id, x.title, x.kind === 'done' ? 'Done' : x.choice, slideLabel('undoAnswer'))));
+      row.append(button('dk-link', SLIDE_WORDS.undoAnswer, () => undoWithSlide(x.id, x.title, x.kind === 'done' ? 'Done' : x.choice, slideLabel('undoAnswer'), Number.isInteger(x.xp_earned) && x.xp_earned > 0)));
       box.append(row);
     });
     wrap.append(box);
@@ -1355,7 +1391,7 @@ function load(force) {
 /** The server's ticks come in beside the ones this phone holds; ticks only this phone holds are queued to go; then the queue gets its tries. Never throws. */
 function syncTicks(data) {
   const cards = data.feed.items.filter(i => i && i.status === 'open' && Array.isArray(i.steps) && i.steps.length).map(i => ({ id: String(i.id), ticks: [..._place.ticked(String(i.id))] }));
-  _sync.reconcile(data.steps_done, cards).forEach(([id, n]) => tickNote(id, n, TICK_KEPT.saved));   // he unticked it here, but the server had it: say so
+  _sync.reconcile(data.steps_done, cards).forEach(([id, n]) => tickNote(id, n, SERVER_HAS));   // he unticked it here, but the server had it: say so
   if (data.steps_done && typeof data.steps_done === 'object') {
     cards.forEach(c => { const have = _place.ticked(c.id); _sync.shown(c.id, have).forEach(n => { if (!have.has(n)) _place.setTick(c.id, n, true); }); });
   }

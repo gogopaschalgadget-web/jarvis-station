@@ -70,7 +70,7 @@ test('T6: the table gives "Slide to " plus the button word for every key, and no
   const keys = Object.keys(slide.SLIDE_WORDS);
   assert.ok(keys.length === 19);
   for (const k of keys) {
-    assert.equal(slide.slideLabel(k), 'Slide to ' + slide.SLIDE_WORDS[k]);
+    assert.equal(slide.slideLabel(k), slide.SLIDE_LABELS[k] || 'Slide to ' + slide.SLIDE_WORDS[k]);
     const hold = ['backTomorrow', 'thisWeekend', 'backOnDay'].includes(k);   // the hold buttons pass their key to holdConfirm, which builds the label
     assert.ok(hold ? SRC.includes(`'${k}')`) : SRC.includes(`slideLabel('${k}')`), k + ' is used for a slide label');
     assert.ok(['addToOrders', 'want'].includes(k) || SRC.includes('SLIDE_WORDS.' + k), k + ' is the text of its button');
@@ -85,6 +85,7 @@ test('T6: the table gives "Slide to " plus the button word for every key, and no
   assert.equal(slide.SLIDE_WORDS.addToOrders, 'Add to Orders');
   const { makeWanter } = await import('../js/cas-blueprints.js');
   assert.equal(makeWanter(() => {}, () => {}).label({ id: 'x' }), slide.SLIDE_WORDS.want);
+  assert.deepEqual(slide.SLIDE_LABELS, { stuck: 'Slide to send to Cas', want: 'Slide to work on this' }, 'the only two labels that are not "Slide to" plus the button word');
 });
 
 test('T6: a real card shows the slide with the word of the button he tapped: Done opens "Slide to Done", a choice "Slide to <its words>"', async () => {
@@ -301,15 +302,16 @@ test('T2: the log line says what he ticked and what Done marked, and the phone t
 });
 
 test('T10: the undo sheet says "as not done" for a Done answer and "with no answer" for a choice; the line after an undo agrees', () => {
-  assert.equal(desk.undoNote('Done'), 'The card goes back on your list as not done. The XP it paid stays; doing it again pays nothing extra.');
-  assert.equal(desk.undoNote('Yes'), 'The card goes back on your list with no answer. The XP it paid stays; answering again pays nothing extra.');
-  assert.equal(desk.undoNote(''), 'The card goes back on your list with no answer. The XP it paid stays; answering again pays nothing extra.');
+  assert.equal(desk.undoNote('Done', true), 'The card goes back on your list as not done. The XP it paid stays; doing it again pays nothing extra.');
+  assert.equal(desk.undoNote('Yes', true), 'The card goes back on your list with no answer. The XP it paid stays; answering again pays nothing extra.');
+  assert.equal(desk.undoNote('', true), 'The card goes back on your list with no answer. The XP it paid stays; answering again pays nothing extra.');
+  assert.equal(desk.undoNote('Done'), 'The card goes back on your list as not done.', 'no XP sentence when nothing is known to have paid');
   assert.doesNotMatch(read('js/cas-desk.js'), /with nothing chosen/);
   freshDocument();
   find(desk.doneRow({ ...LINE, answerWords: 'Done' }), 'dk-undo').fire('click');
   assert.equal(find(document.body.children[0], 'dk-sheetnote').textContent, desk.undoNote('Done'));
-  assert.match(logic.undoneLine(1_800_000_000, 'Done'), /^Undone at \d{1,2}:\d{2}\s?[AP]M\. The XP it paid stays; doing it again pays nothing extra\.$/);
-  assert.match(logic.undoneLine(1_800_000_000, 'Yes'), /answering again pays nothing extra\.$/);
+  assert.match(logic.undoneLine(1_800_000_000, 'Done', true), /^Undone at \d{1,2}:\d{2}\s?[AP]M\. The XP it paid stays; doing it again pays nothing extra\.$/);
+  assert.match(logic.undoneLine(1_800_000_000, 'Yes', true), /answering again pays nothing extra\.$/);
 });
 
 test('T11: a Done line does not repeat "Your answer: Done"; a choice keeps its answer; the orchestrator note is plain', () => {
