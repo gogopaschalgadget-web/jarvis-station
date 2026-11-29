@@ -177,7 +177,7 @@ test('the module is in the service worker cache list and every tag is consistent
   assert.match(read('sw.js'), /const VERSION = 'jarvis-cas-v127'/);
   assert.match(read('js/cas-desk.js'), /cas-arrange\.js\?v=cas127/);
   assert.match(read('js/app.js'), /cas-arrange\.js\?v=cas127/);
-  assert.match(read('index.html'), /cas-desk\.css\?v=34/);
+  assert.match(read('index.html'), /cas-desk\.css\?v=35/);
 });
 
 // ---- round 2: fixes after the review of 318f488 ----
