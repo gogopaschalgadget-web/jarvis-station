@@ -16,7 +16,7 @@ import { stillFor, startPicture, watchMachines, machineName } from './cas-machin
 import { tileArt, PLACES, ROWS, BENCH, tileBuckets, loopsFor, lampFor, tileAfterJump, viewFor } from './cas-places.js?v=cas104';
 import { slideSheet, confirmThen, SLIDE_WORDS, slideLabel, slideTo, sheetDone, sheetFail } from './cas-slide.js?v=cas128';
 import { makeArranger } from './cas-arrange.js?v=cas128';
-import { openIds, returnDay, LANDING_SUB, DESK_SUBS, unseenLinks, SHOWN, rankItems, itemsById, orderedIds, moveTo, stepBy, dropIndex, pinnedAfterMove, stepParts, stepDetail, termMap, textParts, plainItem, undoneLine, ORCHESTRATOR_NOTE, cleanSources, holdUntil, holdDates, serverDay, heldCards, dayWords, HOLD_REASONS, isHttps, linkHost, linkAction, deskRows, casMessage } from './cas-desk-logic.js?v=cas128';
+import { openIds, returnDay, LANDING_SUB, DESK_SUBS, unseenLinks, SHOWN, rankItems, itemsById, orderedIds, moveTo, stepBy, dropIndex, pinnedAfterMove, stepParts, stepDetail, termMap, textParts, plainItem, undoneLine, doneNoteText, ORCHESTRATOR_NOTE, cleanSources, holdUntil, holdDates, serverDay, heldCards, dayWords, HOLD_REASONS, isHttps, linkHost, linkAction, deskRows, casMessage } from './cas-desk-logic.js?v=cas128';
 import { normalizeBlueprints, blueprintView, ideasForPlace, dependsTitles, STATE_WORDS, makeWanter, makeAskLog, askedLine, OPEN_STATES, ideaArt, drawerPlan } from './cas-blueprints.js?v=cas97';
 
 export { rankItems, actions, stuckSheet, whyInput };
@@ -126,13 +126,20 @@ function button(cls, text, fn) {
 
 export function doneList(data) {
   const log = data && data.done_log;
-  if (Array.isArray(log)) return log.map(d => ({ title: d.title, project: d.project, note: [d.date, d.answer ? shorten(d.answer, 110) : ''].filter(Boolean).join(' · '), seen: d.first_seen || 0, earned: earnedTag(d), tap: doneTapLine(d), ...undoFacts(d) }));
+  if (Array.isArray(log)) return log.map(d => ({ title: d.title, project: d.project, note: [d.date, d.answer ? shorten(d.answer, 110) : ''].filter(Boolean).join(' · '), seen: d.first_seen || 0, earned: earnedTag(d), tap: doneTapLine(d, stepCount(data, d.card_id)), ...undoFacts(d) }));
   const feed = data && data.feed;
   const out = ((feed && feed.done_since_last_look) || []).map(d => ({ title: d.title, project: d.project, note: '', seen: 0, earned: earnedTag(d), tap: doneTapLine(d) }));
   ((feed && feed.items) || []).filter(i => i.status !== 'open').forEach(i => {
     out.push({ title: i.title, project: i.project, note: i.status === 'done' ? 'Done' : 'Answered' + (i.answer ? ': ' + shorten(i.answer, 110) : ''), seen: 0 });
   });
   return out;
+}
+
+/** How many steps a card has, while the feed still holds it; null when the phone no longer knows. */
+function stepCount(data, id) {
+  const items = data && data.feed && Array.isArray(data.feed.items) ? data.feed.items : [];
+  const hit = typeof id === 'string' && id ? items.find(i => i && i.id === id) : null;
+  return hit && Array.isArray(hit.steps) ? hit.steps.length : null;
 }
 
 /** What a done-log line knows about its card, from the server: the card id, the tap that answered it, whether that tap can be undone, and when it was. Anything else reads as nothing. */
@@ -242,12 +249,10 @@ function undoWithSlide(id, title, said, label = slideLabel('undo')) {
 /** What the Done slide says about the steps: how many are not ticked, and that Done will mark them. */
 export function doneNote(item) {
   const total = item && Array.isArray(item.steps) ? item.steps.length : 0;
-  if (!total) return 'Done finishes the card.';
   const have = _sync.shown(item.id, _place.ticked(item.id));
   let left = 0;
   for (let i = 0; i < total; i++) if (!have.has(i)) left++;
-  if (!left) return 'All steps are ticked. Done finishes the card.';
-  return left === 1 ? '1 step is not ticked. Done will mark it for you.' : left + ' steps are not ticked. Done will mark them for you.';
+  return doneNoteText(total, left);
 }
 
 const _holdWhy = new Map();
@@ -1060,10 +1065,10 @@ export function doneRow(d) {
   row.append(el('span', '', d.title));
   if (d.project || d.note) row.append(el('small', '', [d.project ? words(d.project) : '', d.note].filter(Boolean).join(' · ')));
   row.append(el('small', 'dk-taphint', 'Tap to open'));
-  if (d.answerWords && !String(d.note || '').includes(d.answerWords)) row.append(el('small', 'dk-taplog', 'Your answer: ' + d.answerWords + (d.answerWhy ? ' (' + d.answerWhy + ')' : '')));
+  if (d.answerWords && !(d.answerWords === 'Done' && !d.answerWhy) && !String(d.note || '').includes(d.answerWords)) row.append(el('small', 'dk-taplog', 'Your answer: ' + d.answerWords + (d.answerWhy ? ' (' + d.answerWhy + ')' : '')));
   if (d.earned) row.append(el('span', 'dk-eff earned', d.earned));
   if (d.tap) row.append(el('small', 'dk-taplog', d.tap));
-  if (d.undoneAt != null) row.append(el('small', 'dk-undone', undoneLine(d.undoneAt)));
+  if (d.undoneAt != null) row.append(el('small', 'dk-undone', undoneLine(d.undoneAt, d.answerWords)));
   if (d.fromOrchestrator) row.append(el('small', 'dk-taplog', ORCHESTRATOR_NOTE));
   if (d.undoable) row.append(button('dk-link dk-undo', SLIDE_WORDS.undo, () => undoWithSlide(d.id, d.title, d.answerWords)));
   row.setAttribute('role', 'button');
@@ -1096,7 +1101,7 @@ export function oldCard(d) {
     item.steps.forEach(st => ol.append(el('li', '', stepParts(st).text)));
     sheet.append(ol);
   }
-  if (d.undoneAt != null) sheet.append(el('p', 'dk-sheetnote dk-undone', undoneLine(d.undoneAt)));
+  if (d.undoneAt != null) sheet.append(el('p', 'dk-sheetnote dk-undone', undoneLine(d.undoneAt, d.answerWords)));
   if (d.fromOrchestrator) sheet.append(el('p', 'dk-sheetnote', ORCHESTRATOR_NOTE));
   if (d.undoable) sheet.append(button('dk-act dk-undo', SLIDE_WORDS.undo, () => { close(); undoWithSlide(d.id, d.title, d.answerWords); }));
   sheet.append(button('dk-link dk-sheetcancel', 'Close', close));

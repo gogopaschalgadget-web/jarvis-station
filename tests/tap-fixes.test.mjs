@@ -266,3 +266,57 @@ test('M4: the toast Undo never opens a slide, and the other one tap buttons stay
   assert.doesNotMatch(orders.split('\n').find(l => l.includes("button('or-tick'")), /confirmThen/);
   assert.doesNotMatch(orders.split('\n').find(l => l.includes("button('or-chip'")), /confirmThen/);
 });
+
+// ---- T2, T10, T11: the words of the Done sheet, the undo sheet and the log lines
+
+const logic = await import('../js/cas-desk-logic.js');
+const effort = await import('../js/cas-effort.js');
+
+test('T2: the Done sheet says how many steps are not ticked and that Done will mark them, with the right form for none, one, several and no steps', () => {
+  assert.equal(logic.doneNoteText(4, 2), '2 steps are not ticked. Done will mark them for you.');
+  assert.equal(logic.doneNoteText(4, 4), '4 steps are not ticked. Done will mark them for you.');
+  assert.equal(logic.doneNoteText(4, 1), '1 step is not ticked. Done will mark it for you.');
+  assert.equal(logic.doneNoteText(4, 0), 'All steps are ticked. Done finishes the card.');
+  assert.equal(logic.doneNoteText(0, 0), 'Done finishes the card.');
+  assert.equal(logic.doneNoteText(undefined, undefined), 'Done finishes the card.');
+});
+
+test('T2: the Done button on a card with three untouched steps opens a sheet that says so', () => {
+  freshDocument();
+  const box = desk.actions({ id: 'c-steps', title: 'Three steps', steps: ['a', 'b', 'c'] }, null);
+  walk(box).find(n => n.tag === 'button' && n.textContent === 'Done').fire('click');
+  const sheet = document.body.children[0];
+  assert.equal(find(sheet, 'dk-sheetnote').textContent, '3 steps are not ticked. Done will mark them for you.');
+  assert.equal(desk.doneNote({ id: 'c-none', steps: [] }), 'Done finishes the card.');
+});
+
+test('T2: the log line says what he ticked and what Done marked, and the phone takes the step count from the feed card while it is there', () => {
+  const data = { feed: { items: [{ id: 'card-a', status: 'done', title: 'T', steps: ['1', '2', '3', '4'] }] }, done_log: [
+    { title: 'T', project: 'p', date: '2026-11-29', card_id: 'card-a', steps_done_by_tap: 3 },
+    { title: 'Gone', project: 'p', date: '2026-11-29', card_id: 'card-gone', steps_done_by_tap: 2 },
+    { title: 'Plain', project: 'p', date: '2026-11-29', card_id: 'card-a' }] };
+  const lines = desk.doneList(data).map(d => d.tap);
+  assert.deepEqual(lines, ['You ticked 1 step. Done marked the other 3.', 'Done marked 2 steps for you.', '']);
+});
+
+test('T10: the undo sheet says "as not done" for a Done answer and "with no answer" for a choice; the line after an undo agrees', () => {
+  assert.equal(desk.undoNote('Done'), 'The card goes back on your list as not done. The XP it paid stays; doing it again pays nothing extra.');
+  assert.equal(desk.undoNote('Yes'), 'The card goes back on your list with no answer. The XP it paid stays; answering again pays nothing extra.');
+  assert.equal(desk.undoNote(''), 'The card goes back on your list with no answer. The XP it paid stays; answering again pays nothing extra.');
+  assert.doesNotMatch(read('js/cas-desk.js'), /with nothing chosen/);
+  freshDocument();
+  find(desk.doneRow({ ...LINE, answerWords: 'Done' }), 'dk-undo').fire('click');
+  assert.equal(find(document.body.children[0], 'dk-sheetnote').textContent, desk.undoNote('Done'));
+  assert.match(logic.undoneLine(1_800_000_000, 'Done'), /^Undone at \d{1,2}:\d{2}\s?[AP]M\. The XP it paid stays; doing it again pays nothing extra\.$/);
+  assert.match(logic.undoneLine(1_800_000_000, 'Yes'), /answering again pays nothing extra\.$/);
+});
+
+test('T11: a Done line does not repeat "Your answer: Done"; a choice keeps its answer; the orchestrator note is plain', () => {
+  freshDocument();
+  const said = row => walk(row).map(n => n.textContent).filter(t => /^Your answer/.test(t));
+  assert.deepEqual(said(desk.doneRow({ ...LINE, note: '2026-11-29', answerWords: 'Done' })), []);
+  assert.deepEqual(said(desk.doneRow({ ...LINE, note: '2026-11-29', answerWords: 'Done', answerWhy: 'it was quick' })), ['Your answer: Done (it was quick)']);
+  assert.deepEqual(said(desk.doneRow({ ...LINE, note: '2026-11-29', answerWords: 'Yes' })), ['Your answer: Yes']);
+  assert.equal(logic.ORCHESTRATOR_NOTE, 'Closed for you by the orchestrator from what you typed. No Undo here: ask the orchestrator.');
+  assert.equal(effort.doneTapLine({ steps_done_by_tap: 2 }, 2), 'You ticked no steps. Done marked all 2 steps.');
+});

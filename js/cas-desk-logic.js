@@ -222,11 +222,18 @@ export function heldCards(data) {
 export const DESK_SUBS = [['bulletin', 'Bulletin Board'], ['desk', 'Work Desk'], ['orders', 'Orders'], ['dashboard', 'Dashboard']];
 export const LANDING_SUB = DESK_SUBS[0][0];
 
-export const ORCHESTRATOR_NOTE = 'Recorded by the orchestrator from your typed words. Tell the orchestrator to change it.';
+/** The line on the Done slide: how many of the card's steps are not ticked, and that Done will mark them for him. */
+export function doneNoteText(total, left) {
+  if (!Number.isInteger(total) || total <= 0) return 'Done finishes the card.';
+  if (!Number.isInteger(left) || left <= 0) return 'All steps are ticked. Done finishes the card.';
+  return left === 1 ? '1 step is not ticked. Done will mark it for you.' : left + ' steps are not ticked. Done will mark them for you.';
+}
+
+export const ORCHESTRATOR_NOTE = 'Closed for you by the orchestrator from what you typed. No Undo here: ask the orchestrator.';
 
 /** The line under a log line whose answer was taken back: the time of the undo (the phone's clock, short) and the plain XP fact. A bad time reads as no time. */
-export function undoneLine(at) {
+export function undoneLine(at, said) {
   const d = typeof at === 'number' && Number.isFinite(at) ? new Date(at * 1000) : null;
-  const when = d && !Number.isNaN(d.getTime()) ? ' ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
-  return 'Undone' + when + '. The XP it paid stays; answering again pays nothing extra.';
+  const when = d && !Number.isNaN(d.getTime()) ? ' at ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
+  return 'Undone' + when + '. The XP it paid stays; ' + (said === 'Done' ? 'doing it again' : 'answering again') + ' pays nothing extra.';
 }

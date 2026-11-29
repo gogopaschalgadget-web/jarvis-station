@@ -134,7 +134,7 @@ test('a line that is not undoable has no Undo button; a line recorded by the orc
   assert.equal(find(desk.doneRow({ ...LINE, undoable: false }), 'dk-undo'), undefined);
   const orch = desk.doneRow({ ...LINE, id: null, undoable: false, fromOrchestrator: true });
   assert.equal(find(orch, 'dk-undo'), undefined);
-  assert.ok(walk(orch).some(n => n.textContent === 'Recorded by the orchestrator from your typed words. Tell the orchestrator to change it.'));
+  assert.ok(walk(orch).some(n => n.textContent === 'Closed for you by the orchestrator from what you typed. No Undo here: ask the orchestrator.'));
 });
 
 test('after an undo the line shows the first answer AND the undo time, with the XP words', () => {
@@ -144,8 +144,9 @@ test('after an undo the line shows the first answer AND the undo time, with the 
   assert.ok(texts.includes('Pick a colour'));
   assert.ok(texts.includes('Your answer: Yes'), 'the first answer is still on the line');
   const u = texts.find(t => /^Undone /.test(t));
-  assert.match(u, /^Undone \d{1,2}:\d{2}\s?[AP]M\. The XP it paid stays; answering again pays nothing extra\.$/);
+  assert.match(u, /^Undone at \d{1,2}:\d{2}\s?[AP]M\. The XP it paid stays; answering again pays nothing extra\.$/);
   assert.match(logic.undoneLine(NaN), /^Undone\. The XP it paid stays/);
+  assert.match(logic.undoneLine(1_800_000_000, 'Done'), /^Undone at .*\. The XP it paid stays; doing it again pays nothing extra\.$/);
 });
 
 test('doneList keeps what the server says about the card, and a line without a card id is never undoable', () => {

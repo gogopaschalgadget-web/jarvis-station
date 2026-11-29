@@ -244,12 +244,19 @@ test('the tag follows the server: "up to N XP" only while the server says up_to,
 });
 
 test('the Done log says how many steps the Done tap marked done, only when the row carries a count', () => {
-  assert.equal(doneTapLine({ steps_done_by_tap: 3 }), '3 steps marked done by the Done tap');
-  assert.equal(doneTapLine({ steps_done_by_tap: 1 }), '1 step marked done by the Done tap');
+  assert.equal(doneTapLine({ steps_done_by_tap: 3 }), 'Done marked 3 steps for you.');
+  assert.equal(doneTapLine({ steps_done_by_tap: 1 }), 'Done marked 1 step for you.');
+  assert.equal(doneTapLine({ steps_done_by_tap: 3 }, 4), 'You ticked 1 step. Done marked the other 3.');
+  assert.equal(doneTapLine({ steps_done_by_tap: 2 }, 5), 'You ticked 3 steps. Done marked the other 2.');
+  assert.equal(doneTapLine({ steps_done_by_tap: 3 }, 3), 'You ticked no steps. Done marked all 3 steps.');
+  assert.equal(doneTapLine({ steps_done_by_tap: 1 }, 1), 'You ticked no steps. Done marked the 1 step.');
+  assert.equal(doneTapLine({ steps_done_by_tap: 0 }, 4), 'You ticked all 4 steps.');
+  assert.equal(doneTapLine({ steps_done_by_tap: 3, steps_ticked_by_you: 2 }), 'You ticked 2 steps. Done marked the other 3.');
+  assert.equal(doneTapLine({ steps_done_by_tap: 3 }, 2), 'Done marked 3 steps for you.', 'a total smaller than the count is not trusted');
   assert.equal(doneTapLine({ steps_auto_done: 2 }), '', 'the guessed name is gone: only steps_done_by_tap counts');
   for (const row of [{}, null, undefined, { steps_done_by_tap: 0 }, { steps_done_by_tap: -1 }, { steps_done_by_tap: '3' }, { steps_done_by_tap: 2.5 }, { steps_done_by_tap: 9999 }, { xp_earned: 60 }]) assert.equal(doneTapLine(row), '', JSON.stringify(row));
   const desk = read('js/cas-desk.js'); const css = read('css/cas-desk.css');
-  assert.match(desk, /tap: doneTapLine\(d\)/);
+  assert.match(desk, /tap: doneTapLine\(d, stepCount\(data, d\.card_id\)\)/);
   assert.match(desk, /if \(d\.tap\) row\.append\(el\('small', 'dk-taplog', d\.tap\)\)/);
   assert.match(css, /\.dk-donerow \.dk-taplog \{ text-transform: none; \}/);
 });

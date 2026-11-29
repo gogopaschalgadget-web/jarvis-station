@@ -70,10 +70,17 @@ export function earnedTag(row) {
   return e ? `${e.label} · ${n} XP earned` : `${n} XP earned`;
 }
 
-/** A done-log row's count of steps the Done tap marked done for him, in plain words; '' when the row carries no count or it is 0. */
-export function doneTapLine(row) {
+const stepsWord = n => (n === 1 ? '1 step' : n + ' steps');
+/** What a done-log row says about the steps: how many he ticked and how many the Done tap marked for him, in plain words; '' when the row carries no count.
+ *  `total` is the card's number of steps when the phone still knows it. Without it only the Done count is said. A row may also carry `steps_ticked_by_you`. */
+export function doneTapLine(row, total) {
   if (!row || typeof row !== 'object') return '';
   const n = own(row, 'steps_done_by_tap') ? row.steps_done_by_tap : null;
-  if (!Number.isInteger(n) || n <= 0 || n > 200) return '';
-  return `${n} step${n === 1 ? '' : 's'} marked done by the Done tap`;
+  if (!Number.isInteger(n) || n < 0 || n > 200) return '';
+  const said = own(row, 'steps_ticked_by_you') && Number.isInteger(row.steps_ticked_by_you) && row.steps_ticked_by_you >= 0 && row.steps_ticked_by_you <= 200 ? row.steps_ticked_by_you : null;
+  const mine = said != null ? said : (Number.isInteger(total) && total >= n && total <= 200 ? total - n : null);
+  if (n === 0) return mine ? `You ticked all ${stepsWord(mine)}.` : '';
+  if (mine == null) return `Done marked ${stepsWord(n)} for you.`;
+  if (mine === 0) return n === 1 ? 'You ticked no steps. Done marked the 1 step.' : `You ticked no steps. Done marked all ${n} steps.`;
+  return `You ticked ${stepsWord(mine)}. Done marked the other ${n}.`;
 }
