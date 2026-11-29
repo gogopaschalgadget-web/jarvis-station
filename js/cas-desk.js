@@ -1029,6 +1029,7 @@ export function doneRow(d) {
   const row = el('div', 'dk-donerow tap');
   row.append(el('span', '', d.title));
   if (d.project || d.note) row.append(el('small', '', [d.project ? words(d.project) : '', d.note].filter(Boolean).join(' · ')));
+  if (d.answerWords && !String(d.note || '').includes(d.answerWords)) row.append(el('small', 'dk-taplog', 'Your answer: ' + d.answerWords + (d.answerWhy ? ' (' + d.answerWhy + ')' : '')));
   if (d.earned) row.append(el('span', 'dk-eff earned', d.earned));
   if (d.tap) row.append(el('small', 'dk-taplog', d.tap));
   if (d.undoneAt != null) row.append(el('small', 'dk-undone', undoneLine(d.undoneAt)));

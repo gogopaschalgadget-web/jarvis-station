@@ -138,10 +138,10 @@ test('a line that is not undoable has no Undo button; a line recorded by the orc
 
 test('after an undo the line shows the first answer AND the undo time, with the XP words', () => {
   freshDocument();
-  const row = desk.doneRow({ ...LINE, undoable: false, undoneAt: 1_800_000_000 });
+  const row = desk.doneRow({ ...LINE, note: '2026-11-29', undoable: false, undoneAt: 1_800_000_000 });
   const texts = walk(row).map(n => n.textContent);
   assert.ok(texts.includes('Pick a colour'));
-  assert.ok(texts.some(t => /Yes/.test(t)), 'the first answer is still on the line');
+  assert.ok(texts.includes('Your answer: Yes'), 'the first answer is still on the line');
   const u = texts.find(t => /^Undone /.test(t));
   assert.match(u, /^Undone \d{1,2}:\d{2}\s?[AP]M\. The XP it paid stays; answering again pays nothing extra\.$/);
   assert.match(logic.undoneLine(NaN), /^Undone\. The XP it paid stays/);
