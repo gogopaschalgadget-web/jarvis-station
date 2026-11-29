@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ORDER_KEY, SAVED_CAP, readOrder, writeOrder, clearOrder, applyOrder, moveTile, mergeOrder, makeArranger, settingsRowHtml } from '../js/cas-arrange.js';
+import { ORDER_KEY, SAVED_CAP, readOrder, writeOrder, clearOrder, applyOrder, moveTile, mergeOrder, makeArranger, appearanceCardHtml } from '../js/cas-arrange.js';
 
 const read = p => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
 
@@ -149,14 +149,22 @@ test('the bar has Done, Undo and Reset to usual order; Done leaves Arrange mode'
   assert.ok(redraws >= 2);
 });
 
-test('the Settings row starts Arrange mode and the Bulletin Board tab has no start button', () => {
-  const row = settingsRowHtml();
-  assert.match(row, /id="arrange-btn"/);
-  assert.match(row, />Arrange tiles</);
-  assert.match(read('js/app.js'), /id="build-value"[\s\S]{0,80}\$\{settingsRowHtml\(\)\}\s*<\/div>/, 'the row sits inside the Station Settings card');
-  assert.match(row, /Change the order of the tiles on the Bulletin Board\./);
+test('Settings has a Station Appearance card with the Arrange Tiles Mode button, and the old row is gone', () => {
+  const card = appearanceCardHtml();
+  assert.match(card, /class="panel-card"[^>]*id="appearance-card"|id="appearance-card"/);
+  assert.match(card, /<div class="panel-card-title">Station Appearance<\/div>/);
+  assert.equal((card.match(/Arrange Tiles Mode/g) || []).length, 1, 'one button, titled exactly so');
+  assert.match(card, /id="arrange-btn" role="button" tabindex="0"/);
+  assert.match(card, /Change the order of the tiles on the Bulletin Board\./);
+  assert.doesNotMatch(card, /Arrange tiles|>Open</, 'the old wording is gone');
   const app = read('js/app.js');
-  assert.match(app, /\$\{settingsRowHtml\(\)\}/);
+  assert.match(app, /\$\{appearanceCardHtml\(\)\}/);
+  assert.doesNotMatch(app, /settingsRowHtml/);
+  assert.doesNotMatch(read('js/cas-arrange.js'), /settingsRowHtml|Arrange tiles/);
+  const st = app.indexOf('<div class="panel-card-title">Station Settings</div>');
+  const card0 = app.indexOf('${appearanceCardHtml()}');
+  assert.ok(st > 0 && card0 > st, 'the new card follows the Station Settings card');
+  assert.doesNotMatch(app.slice(st, card0), /arrange/i, 'nothing about arranging inside the Station Settings card');
   assert.match(app, /goArrange = \(\) => \{ startArrange\(\); switchTab\('desk'\); \}/);
   assert.match(app, /getElementById\('arrange-btn'\)[\s\S]{0,80}addEventListener\('click', goArrange\)/);
   const desk = read('js/cas-desk.js');
@@ -174,9 +182,9 @@ test('the arrows are at least 44 px tall and the bar stays in view', () => {
 
 test('the module is in the service worker cache list and every tag is consistent', () => {
   assert.match(read('sw.js'), /'js\/cas-arrange\.js'/);
-  assert.match(read('sw.js'), /const VERSION = 'jarvis-cas-v127'/);
-  assert.match(read('js/cas-desk.js'), /cas-arrange\.js\?v=cas127/);
-  assert.match(read('js/app.js'), /cas-arrange\.js\?v=cas127/);
+  assert.match(read('sw.js'), /const VERSION = 'jarvis-cas-v128'/);
+  assert.match(read('js/cas-desk.js'), /cas-arrange\.js\?v=cas128/);
+  assert.match(read('js/app.js'), /cas-arrange\.js\?v=cas128/);
   assert.match(read('index.html'), /cas-desk\.css\?v=35/);
 });
 

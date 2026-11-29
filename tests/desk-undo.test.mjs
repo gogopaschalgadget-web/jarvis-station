@@ -190,12 +190,12 @@ test('the server cannot be reached: a plain message, no optimistic change; a ref
   reply = () => ({ ok: true, status: 200, json: async () => ({ line: 'Undone.' }) });
 });
 
-test('the build is v127 everywhere: the worker, the cache strings, and the new module is in the shell list', () => {
-  assert.match(read('sw.js'), /const VERSION = 'jarvis-cas-v127'/);
+test('the build is v128 everywhere: the worker, the cache strings, and the new module is in the shell list', () => {
+  assert.match(read('sw.js'), /const VERSION = 'jarvis-cas-v128'/);
   assert.match(read('sw.js'), /'js\/cas-slide\.js'/);
-  assert.match(read('js/cas-desk.js'), /cas-slide\.js\?v=cas127/);
-  assert.match(read('js/cas-orders.js'), /cas-slide\.js\?v=cas127/);
-  assert.match(read('index.html'), /app\.js\?v=cas127/);
+  assert.match(read('js/cas-desk.js'), /cas-slide\.js\?v=cas128/);
+  assert.match(read('js/cas-orders.js'), /cas-slide\.js\?v=cas128/);
+  assert.match(read('index.html'), /app\.js\?v=cas128/);
   assert.match(read('index.html'), /cas-desk\.css\?v=35/);
 });
 

@@ -205,9 +205,10 @@ export function makeArranger({ storage, doc, onChange, known = [] }) {
   return api;
 }
 
-export function settingsRowHtml() {   // one row inside the Station Settings card, in its own style
-  return '<div class="stat-row" id="arrange-btn" role="button" tabindex="0" style="cursor:pointer;min-height:44px;align-items:center">'
-    + '<span><span class="stat-label" style="display:block;color:var(--accent-gold)">Arrange tiles</span>'
-    + '<span class="stat-label" style="display:block;font-size:12px">Change the order of the tiles on the Bulletin Board.</span></span>'
-    + '<span class="stat-value" aria-hidden="true">Open</span></div>';
+export function appearanceCardHtml() {   // its own Settings card; the button starts Arrange mode
+  return '<div class="panel-card" id="appearance-card">'
+    + '<div class="panel-card-title">Station Appearance</div>'
+    + '<div class="stat-row" id="arrange-btn" role="button" tabindex="0" style="cursor:pointer;min-height:44px;align-items:center">'
+    + '<span><span class="stat-label" style="display:block;color:var(--accent-gold)">Arrange Tiles Mode</span>'
+    + '<span class="stat-label" style="display:block;font-size:12px">Change the order of the tiles on the Bulletin Board.</span></span></div></div>';
 }

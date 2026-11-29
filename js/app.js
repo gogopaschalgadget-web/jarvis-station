@@ -5,9 +5,9 @@ import { initCasProjects } from './cas-projects.js';
 import { initMissions, showMissions, missionLogStatus, missionLogRecent, mayPublish, gateBox } from './cas-missions.js?v=cas77';
 import { enterMap3d, leaveMap3d, feedMap3d, setMap3dReviewOpener } from './map3d.js';
 import { initCasCard, nearBottom } from './cas-card.js';
-import { settingsRowHtml } from './cas-arrange.js?v=cas127';
+import { appearanceCardHtml } from './cas-arrange.js?v=cas128';
 import { initScenes, renderScenesSettings } from './cas-scenes.js?v=cas111';
-import { initDesk, showDesk, deskMissions, preloadDesk, deskProgress, forgetRank, deskPlaceWanted, rememberTab, forgetPlace, startArrange } from './cas-desk.js?v=cas127';
+import { initDesk, showDesk, deskMissions, preloadDesk, deskProgress, forgetRank, deskPlaceWanted, rememberTab, forgetPlace, startArrange } from './cas-desk.js?v=cas128';
 import { renderThemeSettingsSafe, applyLook, bootLook } from './cas-themes.js?v=cas111';
 import { startTrim, applyTrim } from './cas-trim.js?v=cas104';
 import { stopGallery, galleryEntryNode } from './cas-gallery.js?v=cas117';
@@ -1983,8 +1983,8 @@ function renderSettings() {
       <div class="stat-row"><span class="stat-label">API endpoint</span><span class="stat-value">/api/station/status</span></div>
       <div class="stat-row"><span class="stat-label">Device</span><span class="stat-value">${esc(getDeviceId().slice(0,8)||'?')}</span></div>
       <div class="stat-row"><span class="stat-label">Build</span><span class="stat-value" id="build-value">${CHECKING}</span></div>
-      ${settingsRowHtml()}
     </div>
+    ${appearanceCardHtml()}
     <div class="panel-card" style="cursor:pointer" id="reload-card">
       <div class="panel-card-title" style="color:var(--accent-cyan);text-align:center">Force Refresh</div>
     </div>

@@ -4,7 +4,7 @@ import {
   BLOCKS, agoText, hoursText, weekText, windowText, streakText, carryTag, statusInfo, proofInfo, tickAction, loopAction, numbersFor, numberView, bulletinSections,
   tomorrowLocal, resetText, budgetLabel, timeWords, sittingTitle, normalizeOrders, normalizeDashboard, sittingGroups, quickGroup, quickTitle, rundownText, allDoneText, weekNote, onTodaysList, addView, addFailText, alreadyListed,
 } from './cas-orders-logic.js?v=cas120';
-import { confirmThen } from './cas-slide.js?v=cas127';
+import { confirmThen } from './cas-slide.js?v=cas128';
 
 const TIMEOUT_MS = 15_000;
 const TOAST_MS = 8_000;
