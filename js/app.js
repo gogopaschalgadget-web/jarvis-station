@@ -5,6 +5,7 @@ import { initCasProjects } from './cas-projects.js';
 import { initMissions, showMissions, missionLogStatus, missionLogRecent, mayPublish, gateBox } from './cas-missions.js?v=cas77';
 import { enterMap3d, leaveMap3d, feedMap3d, setMap3dReviewOpener } from './map3d.js';
 import { initCasCard, nearBottom } from './cas-card.js';
+import { confirmThen, slideLabel, SLIDE_WORDS } from './cas-slide.js?v=cas128';
 import { appearanceCardHtml } from './cas-arrange.js?v=cas128';
 import { initScenes, renderScenesSettings } from './cas-scenes.js?v=cas111';
 import { initDesk, showDesk, deskMissions, preloadDesk, deskProgress, forgetRank, deskPlaceWanted, rememberTab, forgetPlace, startArrange } from './cas-desk.js?v=cas128';
@@ -684,19 +685,24 @@ function buildCasCard(card, threadId = null) {
       addOrUpdateCasExchange(await sendSigned('approval', decision === 'approve' ? 'Approved' : 'Cancelled', body, threadId));
       box.remove();
       scrollCasMessages();
+      return true;
     } catch (err) {
       casCardsAnswered.delete(card.id);
-      if (err.status === 401 || err.status === 403) { clearAuth(); return; }
+      if (err.status === 401 || err.status === 403) { clearAuth(); return true; }
       box.querySelectorAll('button').forEach(b => { b.disabled = false; });
+      return false;   // the slide sheet stays open and says so
     }
   };
   const buttons = document.createElement('div');
-  for (const [label, decision, cls] of [['Approve', 'approve', 'cas-crimson-btn'], ['Cancel', 'decline', 'cas-brass-btn']]) {
+  for (const [label, decision, cls] of [[SLIDE_WORDS.approve, 'approve', 'cas-crimson-btn'], ['Cancel', 'decline', 'cas-brass-btn']]) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = cls;
     button.textContent = label;
-    button.addEventListener('click', () => answer(decision));
+    // Approve sends something Cas will act on, so it takes the slide; Cancel only turns the action down, so it stays one tap.
+    button.addEventListener('click', () => (decision === 'approve'
+      ? confirmThen({ title: 'Approve this?', quote: card.summary || 'Confirm this action?', note: 'Cas will go ahead with this action.', label: slideLabel('approve') }, () => answer(decision))
+      : answer(decision)));
     buttons.append(button);
   }
   box.append(summary, buttons);

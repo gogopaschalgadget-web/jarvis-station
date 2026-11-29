@@ -70,9 +70,10 @@ test('every sending button opens the slide first: its handler calls confirmThen 
   const src = read('js/cas-desk.js') + '\n' + read('js/cas-orders.js');
   const lines = src.split('\n');
   const need = [
-    ["'Unstuck'", 'answer(item.id'], ["'Not today', () =>", 'answer(item.id'], ["'Bring back'", 'answer(item.id'], ["'Change answer'", 'answer(x.id'], ["'Release'", 'release(item.id)'],
-    ["'Unhold'", 'unhold(h.id)'], ["'Back tomorrow'", 'holdCard(', 'holdConfirm('], ["'This weekend'", 'holdCard(', 'holdConfirm('], ["'Send to Cas'", 'sendToCas('], ["'dk-act done', 'Done'", 'answer(item.id'],
-    ["button('dk-choice'", 'answer(item.id'], ["'dk-act bp-want'", '_wanter.tap'], ["button('dk-add'", 'addToOrders(item.id)'], ["'dk-link dk-undo', 'Undo'", 'answer(', 'undoWithSlide('],
+    ['SLIDE_WORDS.unstuck, () =>', 'answer(item.id'], ['SLIDE_WORDS.notToday, () =>', 'answer(item.id'], ['SLIDE_WORDS.bringBack, () =>', 'answer(item.id'], ['SLIDE_WORDS.undoAnswer, () =>', 'answer(', 'undoWithSlide('],
+    ['SLIDE_WORDS.release, () =>', 'release(item.id)'], ['SLIDE_WORDS.unhold, () =>', 'unhold(h.id)'], ['SLIDE_WORDS.backTomorrow, () =>', 'holdCard(', 'holdConfirm('], ['SLIDE_WORDS.thisWeekend, () =>', 'holdCard(', 'holdConfirm('],
+    ['SLIDE_WORDS.sendToCas, () =>', 'sendToCas('], ["'dk-act done', SLIDE_WORDS.done", 'answer(item.id'], ["button('dk-choice'", 'answer(item.id'], ["'dk-act bp-want'", '_wanter.tap'], ["button('dk-add'", 'addToOrders(item.id)'],
+    ["'dk-link dk-undo', SLIDE_WORDS.undo", 'answer(', 'undoWithSlide('],
   ];
   for (const [mark, sender, gate = 'confirmThen('] of need) {
     const hits = lines.filter(l => l.includes(mark));
@@ -89,7 +90,7 @@ test('every sending button opens the slide first: its handler calls confirmThen 
   assert.ok(hc.indexOf('confirmThen(') > 0 && hc.indexOf('confirmThen(') < hc.lastIndexOf('holdCard(id, until)'), 'the hold is sent only inside the slide');
   const uw = src.slice(src.indexOf('function undoWithSlide'), src.indexOf('const _holdWhy'));
   assert.ok(uw.indexOf('confirmThen(') > 0 && uw.indexOf('confirmThen(') < uw.indexOf("answer(id, 'undo')"), 'the undo is sent only inside the slide');
-  const holdPick = lines.find(l => l.includes("'Back on this day'"));
+  const holdPick = lines.find(l => l.includes('SLIDE_WORDS.backOnDay'));
   assert.match(holdPick, /holdConfirm\(id, u,/);
   assert.doesNotMatch(holdPick, /holdCard\(/);
 });
@@ -203,7 +204,7 @@ test('stuckSheet is the same sheet as before, now built by the generic one with 
   freshDocument();
   const s = desk.stuckSheet('why', () => {}, () => {});
   assert.equal(find(s, 'dk-sheeth').textContent, 'Send this to Cas?');
-  assert.equal(find(s, 'dk-slidelabel').textContent, 'Slide to send to Cas');
+  assert.equal(find(s, 'dk-slidelabel').textContent, 'Slide to Stuck');
   assert.equal(find(s, 'dk-sheetq').textContent, '“why”');
 });
 

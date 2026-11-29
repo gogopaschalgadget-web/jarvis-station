@@ -2,6 +2,16 @@
 
 import { slideFraction, slideDone } from './cas-stuck.js?v=cas107';
 
+/** The words on every button that opens the slide. The slide label is "Slide to " plus the word on the button he tapped, built from this table, so the two can never differ. */
+export const SLIDE_WORDS = {
+  done: 'Done', stuck: 'Stuck', unstuck: 'Unstuck', notToday: 'Not today', backTomorrow: 'Back tomorrow', thisWeekend: 'This weekend', backOnDay: 'Back on this day',
+  unhold: 'Unhold', release: 'Release', bringBack: 'Bring back', undo: 'Undo', undoAnswer: 'Undo answer', sendToCas: 'Send to Cas', addToOrders: 'Add to Orders',
+  want: 'I want to work on this', approve: 'Approve', split: 'Split it smaller', schedule: 'Schedule', drop: 'Drop it',
+};
+/** "Slide to " plus a button's own word. A word that is not fixed (a choice, a blueprint button) is passed as text. */
+export const slideTo = word => 'Slide to ' + word;
+export const slideLabel = key => slideTo(SLIDE_WORDS[key]);
+
 function node(tag, cls, text) {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
@@ -49,15 +59,45 @@ export function slideSheet(spec, onConfirm, onCancel) {
   sheet.append(node('div', 'dk-grab'), node('h4', 'dk-sheeth', spec.title));
   if (spec.quote != null && spec.quote !== '') sheet.append(node('p', 'dk-sheetq', spec.quote));
   if (spec.note) sheet.append(node('p', 'dk-sheetnote', spec.note));
-  sheet.append(track, cancel);
+  const failLine = node('p', 'dk-sheetfail');
+  failLine.setAttribute('role', 'alert');
+  failLine.hidden = true;
+  sheet.append(failLine, track, cancel);
   wrap.append(scrim, sheet);
   wrap.slide = finish;
+  /** A send that failed: the sheet stays open, says so, and the slide is ready again. */
+  wrap.fail = text => {
+    sent = false;
+    place(0);
+    failLine.textContent = text || 'Not saved. Try again.';
+    failLine.hidden = false;
+  };
   return wrap;
 }
 
-/** Show the sheet and run `fn` only after the slide is done. A tap on the button that opened it sends nothing. */
+let _current = null;
+/** The send that a slide started has been taken by the server: the sheet goes. Does nothing when no slide is waiting. */
+export function sheetDone() { const c = _current; _current = null; if (c) c.close(); }
+/** The send that a slide started failed: the sheet stays open and shows why. Does nothing when no slide is waiting. */
+export function sheetFail(text) { const c = _current; _current = null; if (c) c.fail(text); }
+
+/**
+ * Show the sheet and run `fn` only after the slide is done. A tap on the button that opened it sends nothing.
+ * If `fn` gives back a promise, the sheet stays until it settles: a result of `false` (or a throw) leaves the sheet open with "Not saved. Try again." and the slide ready again.
+ * `fn` may also call sheetDone() or sheetFail(text) itself, as soon as the server has answered.
+ */
 export function confirmThen(spec, fn) {
-  const sheet = slideSheet(spec, () => { sheet.remove(); fn(); }, () => sheet.remove());
+  const sheet = slideSheet(spec, () => {
+    const ctl = { over: false,
+      close() { if (this.over) return; this.over = true; if (_current === this) _current = null; sheet.remove(); },
+      fail(text) { if (this.over) return; this.over = true; if (_current === this) _current = null; sheet.fail(text); } };
+    _current = ctl;
+    let r;
+    try { r = fn(); } catch { ctl.fail(); return; }
+    if (r && typeof r.then === 'function') r.then(v => (v === false ? ctl.fail() : ctl.close()), () => ctl.fail());
+    else if (r === false) ctl.fail();
+    else ctl.close();
+  }, () => sheet.remove());
   document.body.append(sheet);
   return sheet;
 }

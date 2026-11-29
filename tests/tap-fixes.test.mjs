@@ -6,6 +6,7 @@ const read = p => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
 
 const fakeNode = tag => {
   const node = { tag, className: '', textContent: '', children: [], type: '', attrs: {}, style: {}, listeners: {}, tabIndex: -1, clientWidth: 300,
+    get childNodes() { return node.children; }, classList: { toggle() {}, add() {}, remove() {}, contains: () => false }, focus() {}, closest: () => null,
     addEventListener(name, fn) { (node.listeners[name] = node.listeners[name] || []).push(fn); },
     setAttribute(k, v) { node.attrs[k] = v; },
     append(...kids) { kids.forEach(k => node.children.push(k)); },
@@ -13,7 +14,7 @@ const fakeNode = tag => {
     fire(name, event = {}) { (node.listeners[name] || []).forEach(fn => fn({ preventDefault() {}, stopPropagation() {}, ...event })); } };
   return node;
 };
-const freshDocument = () => { globalThis.document = { body: fakeNode('body'), documentElement: { dataset: {} }, createElement: fakeNode }; };
+const freshDocument = () => { globalThis.document = { body: fakeNode('body'), documentElement: { dataset: {} }, createElement: fakeNode, createTextNode: t => ({ tag: '#text', textContent: String(t), children: [] }) }; };
 freshDocument();
 const store = {};
 globalThis.localStorage = { getItem: k => (k in store ? store[k] : null), setItem(k, v) { store[k] = String(v); }, removeItem(k) { delete store[k]; } };
@@ -58,4 +59,210 @@ test('T4: the log Undo is a button at least 44 tall with its own look, and every
   document.body.append = (...k) => { opened += k.length; };
   row.fire('click');
   assert.equal(opened, 1, 'tapping the row opens the old card');
+});
+
+// ---- T6: one table of slide words; every slid button's label is "Slide to " plus its own word
+
+const SRC = ['js/cas-desk.js', 'js/cas-orders.js', 'js/app.js'].map(read).join('\n');
+
+test('T6: the table gives "Slide to " plus the button word for every key, and no file writes a slide label by hand', async () => {
+  const keys = Object.keys(slide.SLIDE_WORDS);
+  assert.ok(keys.length === 19);
+  for (const k of keys) {
+    assert.equal(slide.slideLabel(k), 'Slide to ' + slide.SLIDE_WORDS[k]);
+    const hold = ['backTomorrow', 'thisWeekend', 'backOnDay'].includes(k);   // the hold buttons pass their key to holdConfirm, which builds the label
+    assert.ok(hold ? SRC.includes(`'${k}')`) : SRC.includes(`slideLabel('${k}')`), k + ' is used for a slide label');
+    assert.ok(['addToOrders', 'want'].includes(k) || SRC.includes('SLIDE_WORDS.' + k), k + ' is the text of its button');
+  }
+  assert.match(SRC, /slideTo\(c\.label\)/, 'a choice slides with its own words');
+  assert.match(SRC, /slideTo\(v\.label\)/, 'Add to Orders on a card slides with the button words');
+  const withSlide = ['js/cas-desk.js', 'js/cas-orders.js', 'js/app.js'].filter(f => /Slide to /.test(read(f)));
+  assert.deepEqual(withSlide, [], 'no hand written "Slide to" label outside the table');
+  assert.equal(slide.slideTo('Done'), 'Slide to Done');
+  const orders = read('js/cas-orders-logic.js');
+  assert.match(orders, /ADD_LABEL = 'Add to Orders'/);
+  assert.equal(slide.SLIDE_WORDS.addToOrders, 'Add to Orders');
+  const { makeWanter } = await import('../js/cas-blueprints.js');
+  assert.equal(makeWanter(() => {}, () => {}).label({ id: 'x' }), slide.SLIDE_WORDS.want);
+});
+
+test('T6: a real card shows the slide with the word of the button he tapped: Done opens "Slide to Done", a choice "Slide to <its words>"', async () => {
+  freshDocument();
+  const done = desk.actions({ id: 'c-1', title: 'Card one', steps: ['one', 'two', 'three'] }, null);
+  const doneBtn = walk(done).find(n => n.tag === 'button' && n.textContent === 'Done');
+  calls.length = 0;
+  doneBtn.fire('click');
+  assert.equal(calls.length, 0, 'a plain tap sends nothing');
+  const sheet = document.body.children[0];
+  assert.equal(find(sheet, 'dk-slidelabel').textContent, 'Slide to Done');
+  find(sheet, 'dk-sheetcancel').fire('click');
+  freshDocument();
+  const choice = desk.actions({ id: 'c-2', title: 'Card two', choices: [{ label: 'Option A' }, { label: 'Option B' }] }, null);
+  const b = walk(choice).find(n => n.tag === 'button' && n.textContent === 'Option B');
+  b.fire('click');
+  assert.equal(calls.length, 0);
+  assert.equal(find(document.body.children[0], 'dk-slidelabel').textContent, 'Slide to Option B');
+  slideFully(document.body.children[0]);
+  await tick(40);
+  assert.equal(calls.filter(c => c.method === 'POST').length, 1);
+  assert.deepEqual(calls[0].body, { id: 'c-2', kind: 'choice', choice: 1, why: '' });
+});
+
+// ---- L8: a failed send keeps the sheet open
+
+test('L8: after a failed send the slide sheet stays open and says "Not saved. Try again."; the next full slide sends again and then the sheet goes', async () => {
+  freshDocument();
+  calls.length = 0;
+  reply = () => ({ ok: false, status: 500, json: async () => ({}) });
+  const row = desk.doneRow(LINE);
+  find(row, 'dk-undo').fire('click');
+  const sheet = document.body.children[0];
+  const line = find(sheet, 'dk-sheetfail');
+  assert.equal(line.hidden, true);
+  slideFully(sheet);
+  await tick(40);
+  assert.equal(calls.filter(c => c.method === 'POST').length, 1);
+  assert.equal(document.body.children.length, 1, 'the sheet is still open');
+  assert.equal(line.hidden, false);
+  assert.equal(line.textContent, 'Not saved. Try again.');
+  assert.equal(line.attrs.role, 'alert');
+  reply = () => ({ ok: true, status: 200, json: async () => ({ line: 'Undone.' }) });
+  slideFully(sheet);
+  await tick(60);
+  assert.equal(calls.filter(c => c.method === 'POST' && c.url.endsWith('/answer')).length, 2, 'one more send');
+  assert.equal(document.body.children.length, 0, 'the sheet closed after the send worked');
+});
+
+test('L8: a sender that answers false, or throws, leaves the sheet open; one that answers true or nothing closes it', async () => {
+  for (const [result, stays] of [[() => Promise.resolve(false), true], [() => Promise.reject(new Error('x')), true], [() => false, true], [() => Promise.resolve(true), false], [() => undefined, false], [() => Promise.resolve(), false]]) {
+    freshDocument();
+    const s = slide.confirmThen({ title: 't', label: 'Slide to X' }, result);
+    slideFully(s);
+    await tick();
+    assert.equal(document.body.children.length, stays ? 1 : 0);
+    if (stays) assert.equal(find(s, 'dk-sheetfail').hidden, false);
+  }
+});
+
+// ---- M2: the Orders screen and the dashboard use the slide for what they send; the tick box and the time chips stay one tap
+
+const ordersJson = { rows: [{ key: 'k1', kind: 'card', id: 'listed', title: 'Listed', minutes: 10, why: 'x', done: false, one_tap: true }], day: '2026-11-27', kind: 'weekday', budget: 30, budgets: [30, 60], sittings: [], streak: 1,
+  questions: [{ key: 'q1', title: 'Old thing', carried: 6 }] };
+const dashJson = { loops: [{ name: 'Loop A', status: 'running', needs: [], proof: { state: 'not_proven', test_item_id: 'test-1' } }, { name: 'Loop B', status: 'running', needs: [], proof: { state: 'proven', test_item_id: 'test-2' } }], numbers: [] };
+const okJson = b => ({ ok: true, status: 200, json: async () => b });
+
+async function ordersRig() {
+  freshDocument();
+  calls.length = 0;
+  reply = url => (String(url).endsWith('/orders') ? okJson(ordersJson) : String(url).endsWith('/dashboard') ? okJson(dashJson) : okJson(ordersJson));
+  const m = await import('../js/cas-orders.js?t=tapfix');
+  m.initOrders({ apiBase: 'https://api.test', getToken: () => 'tok', redraw: () => {}, showOrders() {}, openCard() {}, unavailable() {} });
+  await m.loadOrders(true);
+  await m.loadDashboard(true);
+  const render = fn => { const wrap = fakeNode('div'); fn(wrap); return wrap; };
+  return { m, render };
+}
+const posts = () => calls.filter(c => c.method === 'POST');
+const btn = (root, text) => walk(root).find(n => n.tag === 'button' && n.textContent === text);
+
+test('M2: Split it smaller opens the slide and sends only after it', async () => {
+  const { m, render } = await ordersRig();
+  const wrap = render(m.renderOrders);
+  calls.length = 0;
+  btn(wrap, 'Split it smaller').fire('click');
+  assert.equal(posts().length, 0, 'a plain tap sends nothing');
+  const sheet = document.body.children[0];
+  assert.equal(find(sheet, 'dk-slidelabel').textContent, 'Slide to Split it smaller');
+  slideFully(sheet);
+  await tick(40);
+  assert.equal(posts().length, 1);
+  assert.ok(posts()[0].url.endsWith('/orders/resolve'));
+  assert.deepEqual(posts()[0].body, { key: 'q1', choice: 'split' });
+});
+
+test('M2: Schedule and Drop it send only after the slide', async () => {
+  const { m, render } = await ordersRig();
+  let wrap = render(m.renderOrders);
+  calls.length = 0;
+  btn(wrap, 'Schedule it').fire('click');   // choosing the way opens the date box, it sends nothing
+  wrap = render(m.renderOrders);
+  const input = walk(wrap).find(n => n.tag === 'input');
+  input.value = '2026-12-05';
+  input.fire('input');
+  btn(wrap, 'Schedule').fire('click');
+  assert.equal(posts().length, 0);
+  assert.equal(find(document.body.children[0], 'dk-slidelabel').textContent, 'Slide to Schedule');
+  slideFully(document.body.children[0]);
+  await tick(40);
+  assert.deepEqual(posts().map(p => p.body), [{ key: 'q1', choice: 'schedule', until: '2026-12-05' }]);
+
+  freshDocument();
+  calls.length = 0;
+  btn(wrap, 'Drop it').fire('click');   // the way button
+  wrap = render(m.renderOrders);
+  const go = walk(wrap).filter(n => n.tag === 'button' && n.textContent === 'Drop it').pop();
+  go.fire('click');
+  assert.equal(document.body.children.length, 0, 'a reason is asked for first: no sheet yet');
+  const why = walk(wrap).find(n => n.tag === 'input');
+  why.value = 'not needed';
+  why.fire('input');
+  go.fire('click');
+  assert.equal(posts().length, 0);
+  assert.equal(find(document.body.children[0], 'dk-slidelabel').textContent, 'Slide to Drop it');
+  slideFully(document.body.children[0]);
+  await tick(40);
+  assert.equal(posts().length, 1);
+  assert.equal(posts()[0].body.choice, 'drop');
+});
+
+test('M2: the dashboard Add to Orders slides; Run test and the Orders tick box and time chips stay one tap', async () => {
+  const { m, render } = await ordersRig();
+  const dash = render(m.renderDashboard);
+  calls.length = 0;
+  const adds = walk(dash).filter(n => n.tag === 'button' && n.textContent === 'Add to Orders');
+  assert.equal(adds.length, 1);
+  adds[0].fire('click');
+  assert.equal(posts().length, 0);
+  assert.equal(find(document.body.children[0], 'dk-slidelabel').textContent, 'Slide to Add to Orders');
+  slideFully(document.body.children[0]);
+  await tick(40);
+  assert.equal(posts().length, 1);
+  assert.deepEqual(posts()[0].body, { key: 'test-1' });
+  freshDocument();
+  btn(dash, 'Run test').fire('click');
+  assert.equal(document.body.children.length, 0, 'Run test opens no sheet');
+  const orders = render(m.renderOrders);
+  calls.length = 0;
+  walk(orders).find(n => n.className === 'or-tick').fire('click');
+  assert.equal(document.body.children.length, 0, 'a tick box is a tick: one tap, no sheet');
+  const chip = walk(orders).find(n => (n.className || '').startsWith('or-chip') && !n.className.includes(' on'));
+  chip.fire('click');
+  assert.equal(document.body.children.length, 0, 'a time chip is a setting: one tap, no sheet');
+});
+
+// ---- M3 and M4: Approve slides, Cancel and the toast Undo stay one tap
+
+test('M3: on a Cas action card Approve goes through the slide and Cancel does not', () => {
+  const src = read('js/app.js');
+  const at = src.indexOf("button.addEventListener('click', () => (decision === 'approve'");
+  assert.ok(at > 0);
+  const seg = src.slice(at, src.indexOf('buttons.append(button)', at));
+  assert.match(seg, /decision === 'approve'\s*\? confirmThen\(\{[^}]*slideLabel\('approve'\)[^}]*\}, \(\) => answer\(decision\)\)\s*: answer\(decision\)/);
+  assert.match(src, /\[SLIDE_WORDS\.approve, 'approve', 'cas-crimson-btn'\], \['Cancel', 'decline'/);
+  assert.match(src, /return false;   \/\/ the slide sheet stays open/);
+});
+
+test('M4: the toast Undo never opens a slide, and the other one tap buttons stay one tap', () => {
+  const desk = read('js/cas-desk.js');
+  const toast = desk.slice(desk.indexOf('function toastNode'), desk.indexOf('function typingInName'));
+  assert.match(toast, /button\('dk-link', 'Undo', \(\) => \{ const fn = _toast\.undo; _toast = null; fn\(\); \}\)/);
+  assert.doesNotMatch(toast, /confirmThen|undoWithSlide|slide/i);
+  const say = desk.slice(desk.indexOf("say(kind === 'undo'"), desk.indexOf('await load(true);', desk.indexOf("say(kind === 'undo'")));
+  assert.match(say, /undoable \? \(\) => answer\(id, 'undo'\) : null/);
+  assert.doesNotMatch(say, /confirmThen|undoWithSlide/);
+  const tickBox = desk.slice(desk.indexOf('function tickBox'), desk.indexOf('function stepsList'));
+  assert.doesNotMatch(tickBox, /confirmThen/);
+  const orders = read('js/cas-orders.js');
+  assert.doesNotMatch(orders.split('\n').find(l => l.includes("button('or-tick'")), /confirmThen/);
+  assert.doesNotMatch(orders.split('\n').find(l => l.includes("button('or-chip'")), /confirmThen/);
 });

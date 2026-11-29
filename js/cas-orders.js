@@ -2,9 +2,9 @@
 
 import {
   BLOCKS, agoText, hoursText, weekText, windowText, streakText, carryTag, statusInfo, proofInfo, tickAction, loopAction, numbersFor, numberView, bulletinSections,
-  tomorrowLocal, resetText, budgetLabel, timeWords, sittingTitle, normalizeOrders, normalizeDashboard, sittingGroups, quickGroup, quickTitle, rundownText, allDoneText, weekNote, onTodaysList, addView, addFailText, alreadyListed,
+  tomorrowLocal, resetText, budgetLabel, timeWords, sittingTitle, normalizeOrders, normalizeDashboard, sittingGroups, quickGroup, quickTitle, rundownText, allDoneText, weekNote, onTodaysList, addView, addFailText, alreadyListed, ADD_CAVEAT,
 } from './cas-orders-logic.js?v=cas120';
-import { confirmThen } from './cas-slide.js?v=cas128';
+import { confirmThen, SLIDE_WORDS, slideLabel, slideTo, sheetFail } from './cas-slide.js?v=cas128';
 
 const TIMEOUT_MS = 15_000;
 const TOAST_MS = 8_000;
@@ -111,7 +111,7 @@ export function ordersPill() {
 async function change(path, body, okText, undo) {
   const seq = ++_seq;
   const res = await call(path, body);
-  if (!res.ok) { say(failText(res)); if (res.status === 422) loadOrders(true); return false; }
+  if (!res.ok) { const why = failText(res); say(why); sheetFail(why); if (res.status === 422) loadOrders(true); return false; }
   if (!apply(res.json, seq) || seq < _applied) loadOrders(true);
   say(okText, undo);
   return true;
@@ -149,7 +149,7 @@ export function addRow(item) {
   if (v.show === 'none') return null;
   const box = el('div', 'dk-addrow');
   if (v.show === 'mark') { box.append(el('p', 'dk-onlist', v.text)); return box; }
-  const b = button('dk-add', v.label, () => confirmThen({ title: 'Add this to today\'s Orders?', quote: item.title, note: v.caveat, label: 'Slide to add' }, () => addToOrders(item.id)));
+  const b = button('dk-add', v.label, () => confirmThen({ title: 'Add this to today\'s Orders?', quote: item.title, note: v.caveat, label: slideTo(v.label) }, () => addToOrders(item.id)));
   b.disabled = v.busy;
   b.setAttribute('aria-busy', String(v.busy));
   box.append(b, el('p', 'dk-note dk-actnote', v.caveat));
@@ -239,8 +239,8 @@ function questionNode(q, dropNeedsWhy) {
   box.append(el('h4', '', carryTag(q.carried)), el('div', 't', q.title), el('p', '', 'This has come back six days running. One question, so it stops coming back for no reason.'));
   const mode = _ask && _ask.key === q.key ? _ask.mode : null;
   const opts = el('div', 'or-opts');
-  const choose = m => button('or-opt' + (mode === m ? ' on' : ''), { split: 'Split it smaller', schedule: 'Schedule it', drop: 'Drop it' }[m], () => {
-    if (m === 'split') { change('/orders/resolve', { key: q.key, choice: 'split' }, 'Split noted. It leaves the list for a couple of days.'); return; }
+  const choose = m => button('or-opt' + (mode === m ? ' on' : ''), { split: SLIDE_WORDS.split, schedule: 'Schedule it', drop: SLIDE_WORDS.drop }[m], () => {
+    if (m === 'split') { confirmThen({ title: 'Split this smaller?', quote: q.title, note: 'It leaves the list for a couple of days.', label: slideLabel('split') }, () => change('/orders/resolve', { key: q.key, choice: 'split' }, 'Split noted. It leaves the list for a couple of days.')); return; }
     _ask = { key: q.key, mode: m, date: '' };
     _o.redraw();
   });
@@ -253,7 +253,11 @@ function questionNode(q, dropNeedsWhy) {
     input.value = _ask.date || '';
     input.addEventListener('input', () => { _ask.date = input.value; });
     input.addEventListener('blur', () => setTimeout(_o.redraw, 0));
-    box.append(input, button('or-go', 'Schedule', () => { if (input.value) change('/orders/resolve', { key: q.key, choice: 'schedule', until: input.value }, 'Scheduled for ' + input.value + '.'); }));
+    box.append(input, button('or-go', SLIDE_WORDS.schedule, () => {
+      if (!input.value) return;
+      const until = input.value;
+      confirmThen({ title: 'Schedule this?', quote: q.title, note: 'It leaves the list and comes back on ' + until + '.', label: slideLabel('schedule') }, () => change('/orders/resolve', { key: q.key, choice: 'schedule', until }, 'Scheduled for ' + until + '.'));
+    }));
   } else if (mode === 'drop') {
     const input = el('input', 'or-in');
     input.type = 'text';
@@ -262,10 +266,10 @@ function questionNode(q, dropNeedsWhy) {
     input.value = _why.get(q.key) || '';
     input.addEventListener('input', () => { _why.set(q.key, input.value); input.classList.remove('need'); });
     input.addEventListener('blur', () => setTimeout(_o.redraw, 0));
-    box.append(input, button('or-go', 'Drop it', () => {
+    box.append(input, button('or-go', SLIDE_WORDS.drop, () => {
       const why = input.value.trim();
       if (dropNeedsWhy && !why) { input.classList.add('need'); input.focus(); return; }
-      change('/orders/resolve', { key: q.key, choice: 'drop', why }, 'Dropped. It is kept in the record.');
+      confirmThen({ title: 'Drop this?', quote: q.title + (why ? ' (' + why + ')' : ''), note: 'It leaves the list. It is kept in the record.', label: slideLabel('drop') }, () => change('/orders/resolve', { key: q.key, choice: 'drop', why }, 'Dropped. It is kept in the record.'));
     }));
   }
   return box;
@@ -339,10 +343,11 @@ async function runLoopAction(a) {
   if (a.type === 'open') { _o.openCard(a.id); return; }
   const seq = ++_seq;
   const res = await call('/orders/add', { key: a.id });
-  if (!res.ok) { say(failText(res)); return; }
+  if (!res.ok) { const why = failText(res); say(why); sheetFail(why); return false; }
   if (!apply(res.json, seq)) await loadOrders(true);
   _o.showOrders();
   say("Added to today's orders.");
+  return true;
 }
 
 function loopNode(l) {
@@ -361,7 +366,9 @@ function loopNode(l) {
   const row = el('div', 'db-proof');
   row.append(el('span', proof.proven ? 'y' : 'n', (proof.proven ? '✓ ' : '') + proof.text));
   const a = loopAction(l);
-  if (a) row.append(button('db-act', a.label, () => runLoopAction(a)));
+  if (a) row.append(button('db-act', a.label, () => (a.type === 'add'
+    ? confirmThen({ title: "Add this to today's Orders?", quote: l.name, note: ADD_CAVEAT, label: slideLabel('addToOrders') }, () => runLoopAction(a))
+    : runLoopAction(a))));
   box.append(row);
   return box;
 }
