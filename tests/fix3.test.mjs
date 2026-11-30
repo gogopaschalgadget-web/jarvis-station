@@ -48,7 +48,8 @@ const deskBody = (opts = {}) => ({ now: 1_800_000_000, feed: { items: [{ id: 'rc
 let stepReply = () => okJson({ ok: true });
 let deskDelay = 0;   // a slow Desk read: lets a test look at the screen between the answer and the next read
 const slowly = body => (deskDelay ? new Promise(r => setTimeout(() => r(okJson(body)), deskDelay)) : okJson(body));
-reply = url => (url.endsWith('/api/station/desk') ? slowly(deskBody()) : url.endsWith('/desk/step') ? stepReply() : okJson({ ok: true }));
+let deskOpts = {};
+reply = url => (url.endsWith('/api/station/desk') ? slowly(deskBody(deskOpts)) : url.endsWith('/desk/step') ? stepReply() : okJson({ ok: true }));
 desk.preloadDesk();
 await wait(80);
 const xpNow = () => desk.deskProgress().xp;
@@ -123,6 +124,17 @@ test('R1 (L6): a tick answer that lands after a Desk read that already holds the
   await wait(250); deskDelay = 0;
   assert.deepEqual([xpNow(), todayNow(), desk.xpLeftOf('rc').xp], [110, 50, 40]);
   serverXp = 100; serverToday = 40; serverPv = 50; serverSteps = [];
+  await desk.reloadDesk(); await wait(70);
+});
+
+test('R1: on a choice card the tag number does not move with a tick or its refund (the server counts the ticked steps in it), the header does', async () => {
+  deskOpts = { choices: true }; serverXp = 100; serverToday = 40; serverPv = 50; serverSteps = [];
+  await desk.reloadDesk(); await wait(70);
+  await tapStep(2, { ok: true, steps_done: [2], xp_gained: 10, rank_up: null });
+  assert.deepEqual([xpNow(), desk.xpLeftOf('rc')], [110, { xp: 50, paid: 0 }]);
+  await tapStep(2, UNT(10, 'Unticked. 10 XP taken back.'));
+  assert.deepEqual([xpNow(), desk.xpLeftOf('rc')], [100, { xp: 50, paid: 0 }], 'the choice card tag stays at the server number');
+  deskOpts = {};
   await desk.reloadDesk(); await wait(70);
 });
 
