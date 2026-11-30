@@ -48,6 +48,7 @@ let _rerankTimer = 0;
 let _openInit = false;
 let _tick = 0;
 let _loadSeq = 0;   // moves on each time a Desk read replaces the data: a tick or untick answer that lands after one must not move numbers that read already holds
+const _stale = new WeakSet();   // tick and untick answers that may hold old numbers (a Desk read landed, or was still on its way, when they came); kept here so the server's own answer object is never written to
 const _paidBefore = new Set();   // card ids whose undo said the card had paid XP: a second Done on them pays nothing more
 let _stopMachines = () => {};
 if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('station-look', () => { try { if (_panel) draw(); } catch { /* the next draw fixes it */ } });
@@ -61,7 +62,7 @@ let _placeScroll = null;
 /** For app.js: did he leave the Desk with a card open (so a start goes back there), remember which tab he is on, and forget it all on sign-out. */
 export const deskPlaceWanted = () => { try { return wantsDeskOf(_start); } catch { return false; } };
 export const rememberTab = tab => { try { _place.setTab(tab); } catch { /* no memory is fine */ } };
-export const forgetPlace = () => { try { localStorage.removeItem('desk-tick-paid'); } catch { /* nothing to forget */ } try { _place.forget(); } catch { /* nothing to forget */ } try { _sync.forget(); } catch { /* nothing to forget */ } };
+export const forgetPlace = () => { _paidBefore.clear(); try { localStorage.removeItem('desk-tick-paid'); } catch { /* nothing to forget */ } try { _place.forget(); } catch { /* nothing to forget */ } try { _sync.forget(); } catch { /* nothing to forget */ } };
 /** One tick to the server's step route, with a time limit so a slow or dead network never holds anything. Never throws. */
 async function sendTick(body) {
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
@@ -72,7 +73,7 @@ async function sendTick(body) {
     if (!tok) return { ok: false, status: 0, json: {} };
     const res = await fetch(`${_o.apiBase}/api/station/desk/step`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined });
     const json = await res.json().catch(() => ({}));
-    if (_loadSeq !== seq0 && json && typeof json === 'object' && !Array.isArray(json)) json.reloaded_meanwhile = true;   // set by the phone, never by the server
+    if ((_loadSeq !== seq0 || _inflight) && json && typeof json === 'object' && !Array.isArray(json)) _stale.add(json);   // a Desk read landed meanwhile, or is still on its way and may have started before the server took this
     return { ok: res.ok, status: res.status, json };
   } catch { return { ok: false, status: 0, json: {} }; } finally { clearTimeout(timer); }
 }
@@ -135,7 +136,7 @@ function tickPaid(id, index, json) {
   const gained = json && Number.isInteger(json.xp_gained) && json.xp_gained > 0 ? json.xp_gained : 0;
   const up = rankUpOf(json);
   const card = _data && _data.feed && Array.isArray(_data.feed.items) ? _data.feed.items.find(i => i && String(i.id) === String(id) && i.status === 'open') : null;
-  const stale = !!(json && json.reloaded_meanwhile);   // a Desk read landed while this answer was on its way: it may already hold this payment, so the phone changes no number and asks again
+  const stale = !!(json && typeof json === 'object' && _stale.has(json));   // a Desk read landed while this answer was on its way: it may already hold this payment, so the phone changes no number and asks again
   if (gained && _data && card && !stale) {   // a card Done has already closed was counted by Done's own reload
     const pv = _data.xp_preview && _data.xp_preview[id];
     const choiceCard = (Array.isArray(card.choices) && card.choices.length > 0) || !!(pv && pv.answered_by_choice);   // the server's number for a choice card already counts the steps ticked: it does not move when a step pays
@@ -154,7 +155,7 @@ function tickPaid(id, index, json) {
 /** The server took XP back with an untick: lower the numbers that count it by exactly that much, once, and never below zero. */
 function xpTakenBack(id, back, json) {
   if (!_data) return;
-  if (json && json.reloaded_meanwhile) { load(true); return; }   // a read landed meanwhile: it may already hold the refund, so nothing moves twice
+  if (json && typeof json === 'object' && _stale.has(json)) { load(true); return; }   // a read landed meanwhile: it may already hold the refund, so nothing moves twice
   const card = _data.feed && Array.isArray(_data.feed.items) ? _data.feed.items.find(i => i && String(i.id) === String(id) && i.status === 'open') : null;
   if (card) {
     const pv = _data.xp_preview && _data.xp_preview[id];
@@ -332,13 +333,16 @@ async function answer(id, kind, extra = {}) {
   const paidNow = Number.isInteger(res.json.xp_gained) && res.json.xp_gained > 0;   // the server's own number: nothing gained means nothing to celebrate
   if (kind === 'undo' && res.json.xp_paid === true) _paidBefore.add(id);
   if ((kind === 'done' || kind === 'choice') && paidNow) { try { cheer(res.json.xp_gained); loadCreature(true).then(() => { if (_panel) drawQuiet(); }); } catch { /* a nicety */ } }
-  say(kind === 'undo' ? undoResultLine(res.json) : (kind === 'done' || kind === 'choice') && !paidNow ? nothingPaidLine(wasPaid) : [res.json.line || 'Saved.', xp, up ? 'Rank up: ' + up.name + '.' : ''].filter(Boolean).join(' '), undoable ? () => answer(id, 'undo') : null);
+  say(kind === 'undo' ? undoResultLine(res.json) : (kind === 'done' || kind === 'choice') && !paidNow ? nothingPaidLine(wasPaid, res.json.line, up) : [res.json.line || 'Saved.', xp, up ? 'Rank up: ' + up.name + '.' : ''].filter(Boolean).join(' '), undoable ? () => answer(id, 'undo') : null);
   await load(true);
   return true;
 }
 
-/** The plain line for a Done or a choice that paid nothing: it is saved and no celebration shows. It says why only when the phone knows the card paid before (its undo said so, or its Done log row shows XP earned). */
-export const nothingPaidLine = wasPaid => 'Saved. Nothing more was paid' + (wasPaid ? ', because this card already paid.' : '.');
+/** The line for a Done or a choice that gained no XP: no celebration. It is the server's own line (plain "Saved." when it sent none); the sentence about nothing more being paid is added only when the phone knows the card paid before (its undo said so, or its Done log row shows XP earned). */
+export const nothingPaidLine = (wasPaid, serverLine, up) => {
+  const line = typeof serverLine === 'string' ? serverLine.trim().slice(0, 160) : '';
+  return [line || 'Saved.', wasPaid ? 'Nothing more was paid, this card already paid.' : '', up && up.name ? 'Rank up: ' + up.name + '.' : ''].filter(Boolean).join(' ');
+};
 const ask = (title, quote, note, label, retryLabel) => ({ title, quote, note, label, ...(retryLabel ? { retryLabel } : {}) });
 /** What the Undo sheet says about the card afterwards: a Done answer comes back as not done, a choice comes back with no answer. The XP sentence is there only when the row or answer shows XP was earned. */
 export function undoNote(said, paid) {
@@ -1454,7 +1458,7 @@ async function doLoad(force) {
     if (!_doneOpen) _lookBase = lastLook();
     _state = data.feed && Array.isArray(data.feed.items) ? 'ready' : 'empty';
     _loadedAt = Date.now();
-    if (_state === 'ready') { try { const open = data.feed.items.filter(i => i && i.status === 'open').map(i => String(i.id)); _place.prune(open); _sync.prune(open); syncTicks(data); restorePlace(); } catch { /* his place is a nicety */ } }
+    if (_state === 'ready') { try { const open = data.feed.items.filter(i => i && i.status === 'open').map(i => String(i.id)); _place.prune(open); _sync.prune(open); syncTicks(data); for (const k of [..._paidBefore]) if (!open.includes(k)) _paidBefore.delete(k); restorePlace(); } catch { /* his place is a nicety */ } }
     try { loadCreature(false).then(r => { if (r && _panel && _sub === LANDING_SUB) drawQuiet(); }); } catch { /* the Desk never depends on the creature */ }
     _refreshFailed = false;
   } catch {

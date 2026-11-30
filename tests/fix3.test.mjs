@@ -174,18 +174,59 @@ const doneWith = async body => {
 };
 test('C: a Done that paid XP keeps its line; a Done that paid nothing says it is saved and that nothing more was paid', async () => {
   assert.equal(await doneWith({ ok: true, line: 'Marked done.', xp_gained: 25, rank_up: null }), 'Marked done. +25 XP');
-  assert.equal(await doneWith({ ok: true, line: 'Marked done.', xp_gained: 0, rank_up: null }), 'Saved. Nothing more was paid.');
-  assert.equal(await doneWith({ ok: true, line: 'Marked done.' }), 'Saved. Nothing more was paid.', 'no xp_gained at all is also nothing paid');
+  assert.equal(await doneWith({ ok: true, line: 'Marked done. Opens: Next card.', xp_gained: 0, rank_up: null }), 'Marked done. Opens: Next card.', 'the server line is kept, and the word paid is not said on a card with no sign of payment');
+  assert.equal(await doneWith({ ok: true, xp_gained: 0, rank_up: null }), 'Saved.', 'no server line and nothing gained: a plain Saved.');
+  assert.equal(await doneWith({ ok: true, line: 'Marked done.' }), 'Marked done.', 'no xp_gained at all is also nothing gained');
 });
 
 test('C: after an undo that said the card had paid, a second Done says why nothing more was paid; the first Done never celebrates a payment that did not happen', async () => {
   freshDocument();
-  reply = url => (url.endsWith('/answer') ? okJson({ ok: true, xp_paid: true, line: 'Undone. Back on your list. The XP it paid stays; answering again pays nothing extra.' }) : url.endsWith('/api/station/desk') ? okJson(deskBody()) : okJson({ ok: true }));
+  const withDn = () => { const b = deskBody(); b.feed.items.push({ id: 'dn', title: 'A card', project: 'p', status: 'open', steps: ['one'] }); return b; };
+  reply = url => (url.endsWith('/answer') ? okJson({ ok: true, xp_paid: true, line: 'Undone. Back on your list. The XP it paid stays; answering again pays nothing extra.' }) : url.endsWith('/api/station/desk') ? okJson(withDn()) : okJson({ ok: true }));
   const row = desk.doneRow({ title: 'A card', project: 'p', note: '', seen: 1, earned: '', tap: '', id: 'dn', undoable: true, undoneAt: null, answerWords: 'Done', answerWhy: '', fromOrchestrator: false, xpEarned: true });
   find(row, 'dk-undo').fire('click');
   slideFully(document.body.children[0]);
   await wait(80);
-  assert.equal(await doneWith({ ok: true, line: 'Marked done.', xp_gained: 0, rank_up: null }), 'Saved. Nothing more was paid, because this card already paid.');
+  reply = url => (url.endsWith('/answer') ? okJson({ ok: true, line: 'Marked done. Opens: Next card.', xp_gained: 0, rank_up: null }) : url.endsWith('/api/station/desk') ? okJson(withDn()) : okJson({ ok: true }));
+  freshDocument();
+  btn(desk.actions(ITEM, null), 'Done').fire('click');
+  slideFully(document.body.children[0]);
+  await wait(80);
+  assert.equal(desk.lastToast(), 'Marked done. Opens: Next card. Nothing more was paid, this card already paid.');
+  assert.equal(desk.nothingPaidLine(true, undefined), 'Saved. Nothing more was paid, this card already paid.', 'evidence and no server line');
+  assert.equal(desk.nothingPaidLine(false, 'Marked done.'), 'Marked done.');
+});
+
+test('C2 (L5): what the phone knows about a card that paid is forgotten on sign-out and when a Desk read no longer lists the card as open', async () => {
+  const undoPaid = async () => {
+    freshDocument();
+    reply = url => (url.endsWith('/answer') ? okJson({ ok: true, xp_paid: true, line: 'Undone.' }) : url.endsWith('/api/station/desk') ? okJson(deskBody()) : okJson({ ok: true }));
+    const row = desk.doneRow({ title: 'A card', project: 'p', note: '', seen: 1, earned: '', tap: '', id: 'dn', undoable: true, undoneAt: null, answerWords: 'Done', answerWhy: '', fromOrchestrator: false, xpEarned: true });
+    find(row, 'dk-undo').fire('click');
+    slideFully(document.body.children[0]);
+    await wait(80);   // the Desk read after it does not list "dn" as open
+  };
+  await undoPaid();
+  assert.equal(await doneWith({ ok: true, line: 'Marked done.', xp_gained: 0 }), 'Marked done.', 'a Desk read without the card open cleared it');
+  await undoPaid();
+  desk.forgetPlace();
+  assert.equal(await doneWith({ ok: true, line: 'Marked done.', xp_gained: 0 }), 'Marked done.', 'sign-out cleared it');
+});
+
+test('C3 (L3): behaviour of the celebration: the creature cheers on a Done that gained XP and stays still on one that gained none', async () => {
+  const cre = await import('../js/cas-creature.js?v=cas123');
+  const REW = { xs: { xp: 20, step: 'common' }, s: { xp: 40, step: 'common' }, m: { xp: 60, step: 'common' }, l: { xp: 100, step: 'uncommon' }, xl: { xp: 160, step: 'rare', animated: true } };
+  const body = { creature: { number: 1, phase: 'creature', xp_in: 480, xp_to_next: 170, next_label: 'Level 3', level: 2, stage: 'hatchling', species: 'lava', rarity: 'common', name: null, suggested_name: 'Ember', traits: [], mood: 'awake', next_reward: REW, art: { still: null, loop: null } }, stable: [], epoch: 'x', professional_mode_hidden: false, files: [] };
+  cre.initCreature({ apiBase: 'https://api.test', getToken: () => 'tok', fetch: async () => okJson(body) });
+  assert.ok(await cre.loadCreature(true), 'the creature is shown, so a cheer would show');
+  assert.equal(cre.lastEmote(), '');
+  await doneWith({ ok: true, line: 'Marked done.', xp_gained: 0, rank_up: null });
+  assert.equal(cre.lastEmote(), '', 'no XP gained: no celebration');
+  await doneWith({ ok: true, line: 'Marked done.' });
+  assert.equal(cre.lastEmote(), '', 'no xp_gained key: no celebration');
+  assert.equal(await doneWith({ ok: true, line: 'Marked done.', xp_gained: 25, rank_up: null }), 'Marked done. +25 XP');
+  assert.notEqual(cre.lastEmote(), '', 'XP gained: it cheers');
+  cre.forgetCreature();
 });
 
 test('C: the celebration plays only when xp_gained is a whole number above 0', () => {
@@ -245,6 +286,53 @@ test('S: Send to Cas with a failed send keeps the sheet open on the retry slide 
   assert.equal(document.body.children.length, 0);
   assert.equal(desk.lastToast(), 'Sent to Cas.');
   desk.setSendOptions({ send: null });
+});
+
+test('M2b: Send to Cas where the message goes and the answer call fails once: the retry sends the answer again, never the message, and the sheet closes once', async () => {
+  freshDocument();
+  calls.length = 0;
+  let failAnswer = true;
+  const sent = [];
+  desk.setSendOptions({ send: async m => { sent.push(m); } });
+  reply = url => (url.endsWith('/answer') ? (failAnswer ? errJson(500) : okJson({ ok: true, line: 'Marked done.', xp_gained: 0 })) : okJson({ ok: true }));
+  const kid = desk.kidCard({ id: 'kid2', title: 'Fix it too', cas_prompt: 'Please fix the page', status: 'open' }, false, null, { id: 'par', title: 'Parent' }, 'why', '');
+  btn(kid, 'Send to Cas').fire('click');
+  const sheet = document.body.children[0];
+  slideFully(sheet);
+  await wait(60);
+  assert.equal(sent.length, 1, 'the message went');
+  assert.equal(calls.filter(c => c.url.endsWith('/answer')).length, 1, 'marking it done failed');
+  assert.equal(document.body.children.length, 1, 'the sheet is still open');
+  assert.equal(find(sheet, 'dk-slidelabel').textContent, 'Slide to try again');
+  failAnswer = false;
+  slideFully(sheet);
+  await wait(80);
+  assert.equal(sent.length, 1, 'the message was not sent a second time');
+  assert.equal(calls.filter(c => c.url.endsWith('/answer')).length, 2, 'the answer was sent again');
+  assert.equal(document.body.children.length, 0, 'the sheet closed once');
+  assert.equal(desk.lastToast(), 'Sent to Cas.');
+  desk.setSendOptions({ send: null });
+});
+
+test('R1 (L1): an untick answer that lands while a Desk read is still on its way moves no number; the read after it brings the refund once', async () => {
+  deskOpts = {};
+  reply = url => (url.endsWith('/api/station/desk') ? slowly(deskBody(deskOpts)) : url.endsWith('/desk/step') ? stepReply() : okJson({ ok: true }));
+  freshDocument();
+  serverXp = 100; serverToday = 40; serverPv = 50; serverSteps = [];
+  await desk.reloadDesk(); await wait(70);
+  serverXp = 110; serverToday = 50; serverPv = 40; serverSteps = [0];   // the server holds the payment
+  await tapStep(0, TICKED);
+  assert.deepEqual([xpNow(), desk.xpLeftOf('rc').xp], [110, 40]);
+  serverXp = 110; serverToday = 50; serverPv = 40; serverSteps = [0];   // what a read that started before the server took the untick holds
+  deskDelay = 120;
+  const inFlight = desk.reloadDesk();
+  serverXp = 100; serverToday = 40; serverPv = 50; serverSteps = [];     // what the next read holds
+  stepReply = () => okJson(UNT(10, 'Unticked. 10 XP taken back.'));
+  boxOf(draw('rc'), 0).fire('click');
+  await wait(40);
+  assert.equal(xpNow(), 110, 'the answer moved nothing while the older read was still out');
+  await inFlight; await wait(450); deskDelay = 0;
+  assert.deepEqual([xpNow(), todayNow(), desk.xpLeftOf('rc').xp], [100, 40, 50], 'the second read holds the refund, once');
 });
 
 test('S: the retry label is "Slide to try again" in lower case, and no other slide word is changed', () => {
