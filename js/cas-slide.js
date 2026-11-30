@@ -12,6 +12,8 @@ export const SLIDE_WORDS = {
 export const slideTo = word => 'Slide to ' + word;
 /** The two slide labels that are not "Slide to " plus the button word: the button keeps its own words. Stuck sends the card to Cas (the label live main shows); the want button's sentence would read badly after "Slide to". */
 export const SLIDE_LABELS = { stuck: 'Slide to send to Cas', want: 'Slide to work on this' };
+/** The slide a sheet shows after its send failed, for the controls that ask for it (spec.retryLabel): "try again" is not a button word, so it is not capitalised. */
+export const SLIDE_RETRY = slideTo('try again');
 export const slideLabel = key => SLIDE_LABELS[key] || slideTo(SLIDE_WORDS[key]);
 
 function node(tag, cls, text) {
@@ -22,7 +24,7 @@ function node(tag, cls, text) {
 }
 
 /**
- * The sheet. `spec` is {title, quote, note, label, aria}: every one is plain text. Nothing is sent by showing it; only a full slide (or Enter / ArrowRight on the track) calls `onConfirm`, once.
+ * The sheet. `spec` is {title, quote, note, label, aria, retryLabel}: every one is plain text. Nothing is sent by showing it; only a full slide (or Enter / ArrowRight on the track) calls `onConfirm`, once.
  * Cancel and a tap on the scrim call `onCancel`. `wrap.slide(fraction)` is the same finish the knob uses.
  */
 export function slideSheet(spec, onConfirm, onCancel) {
@@ -41,7 +43,8 @@ export function slideSheet(spec, onConfirm, onCancel) {
   track.setAttribute('aria-valuenow', '0');
   track.tabIndex = 0;
   const knob = node('div', 'dk-knob', '→');
-  track.append(knob, node('span', 'dk-slidelabel', label));
+  const labelNode = node('span', 'dk-slidelabel', label);
+  track.append(knob, labelNode);
   let sent = false;
   let startX = null;
   const travel = () => Math.max(1, track.clientWidth - knob.clientWidth - 8);
@@ -73,6 +76,7 @@ export function slideSheet(spec, onConfirm, onCancel) {
     place(0);
     failLine.textContent = text || 'Not saved. Try again.';
     failLine.hidden = false;
+    if (spec.retryLabel) { labelNode.textContent = spec.retryLabel; track.setAttribute('aria-label', spec.retryLabel); }   // the slide ready again says what it will do
   };
   return wrap;
 }

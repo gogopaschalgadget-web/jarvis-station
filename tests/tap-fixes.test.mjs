@@ -76,7 +76,7 @@ test('T6: the table gives "Slide to " plus the button word for every key, and no
     assert.ok(['addToOrders', 'want'].includes(k) || SRC.includes('SLIDE_WORDS.' + k), k + ' is the text of its button');
   }
   assert.match(SRC, /slideTo\(c\.label\)/, 'a choice slides with its own words');
-  assert.match(SRC, /slideTo\(v\.label\)/, 'Add to Orders on a card slides with the button words');
+  assert.match(SRC, /v\.label === ADD_LABEL \? slideLabel\('addToOrders'\) : SLIDE_RETRY/, 'Add to Orders on a card slides with the button words, and "Slide to try again" after a failed add');
   const withSlide = ['js/cas-desk.js', 'js/cas-orders.js', 'js/app.js'].filter(f => /Slide to /.test(read(f)));
   assert.deepEqual(withSlide, [], 'no hand written "Slide to" label outside the table');
   assert.equal(slide.slideTo('Done'), 'Slide to Done');
@@ -302,7 +302,7 @@ test('T2: the log line says what he ticked and what Done marked, and the phone t
 });
 
 test('T10: the undo sheet says "as not done" for a Done answer and "with no answer" for a choice; the line after an undo agrees', () => {
-  assert.equal(desk.undoNote('Done', true), 'The card goes back on your list as not done. The XP it paid stays; doing it again pays nothing extra.');
+  assert.equal(desk.undoNote('Done', true), 'The card goes back on your list as not done. The XP it paid stays; answering again pays nothing extra.');
   assert.equal(desk.undoNote('Yes', true), 'The card goes back on your list with no answer. The XP it paid stays; answering again pays nothing extra.');
   assert.equal(desk.undoNote('', true), 'The card goes back on your list with no answer. The XP it paid stays; answering again pays nothing extra.');
   assert.equal(desk.undoNote('Done'), 'The card goes back on your list as not done.', 'no XP sentence when nothing is known to have paid');
@@ -310,7 +310,7 @@ test('T10: the undo sheet says "as not done" for a Done answer and "with no answ
   freshDocument();
   find(desk.doneRow({ ...LINE, answerWords: 'Done' }), 'dk-undo').fire('click');
   assert.equal(find(document.body.children[0], 'dk-sheetnote').textContent, desk.undoNote('Done'));
-  assert.match(logic.undoneLine(1_800_000_000, 'Done', true), /^Undone at \d{1,2}:\d{2}\s?[AP]M\. The XP it paid stays; doing it again pays nothing extra\.$/);
+  assert.match(logic.undoneLine(1_800_000_000, 'Done', true), /^Undone at \d{1,2}:\d{2}\s?[AP]M\. The XP it paid stays; answering again pays nothing extra\.$/);
   assert.match(logic.undoneLine(1_800_000_000, 'Yes', true), /answering again pays nothing extra\.$/);
 });
 
@@ -408,15 +408,15 @@ test('T9: the waiting line is its own colour and the Saved words are fixed text 
 
 // ---- versions: the phones fetch the new files
 
-test('v129: the service worker, the page, the stylesheet and every importer of a changed module carry the new number', () => {
-  assert.match(read('sw.js'), /const VERSION = 'jarvis-cas-v129'/);
-  assert.match(read('index.html'), /js\/app\.js\?v=cas129/);
+test('v130: the service worker, the page, the stylesheet and every importer of a changed module carry the new number', () => {
+  assert.match(read('sw.js'), /const VERSION = 'jarvis-cas-v130'/);
+  assert.match(read('index.html'), /js\/app\.js\?v=cas130/);
   assert.match(read('index.html'), /css\/cas-desk\.css\?v=36/);
   const files = ['js/app.js', 'js/cas-desk.js', 'js/cas-orders.js'].map(read).join('\n');
   for (const m of ['cas-desk', 'cas-slide', 'cas-orders', 'cas-effort', 'cas-ticks', 'cas-desk-logic']) {
     const tags = [...files.matchAll(new RegExp('\\./' + m + '\\.js\\?v=(cas\\d+)', 'g'))].map(x => x[1]);
     if (m !== 'cas-desk' || tags.length) assert.ok(tags.length, m + ' is imported');
-    assert.ok(tags.every(t => t === 'cas129'), m + ' carries cas129 everywhere: ' + tags);
+    assert.ok(tags.every(t => t === (m === 'cas-ticks' ? 'cas129' : 'cas130')), m + ' carries its number everywhere: ' + tags);
   }
   assert.ok(read('sw.js').includes("'js/cas-slide.js'"), 'the slide module is in the offline list');
 });

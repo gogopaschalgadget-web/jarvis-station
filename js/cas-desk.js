@@ -1,11 +1,11 @@
 // cas-desk.js - the Desk tab: every open card is a mission. Server text goes in with textContent only.
 
-import { renderBulletin, initOrders, loadOrders, addRow, loadDashboard, renderOrders, renderDashboard, dashLoops, ordersPill, typingInOrders } from './cas-orders.js?v=cas129';
+import { renderBulletin, initOrders, loadOrders, addRow, loadDashboard, renderOrders, renderDashboard, dashLoops, ordersPill, typingInOrders } from './cas-orders.js?v=cas130';
 import { syncLook } from './cas-themes.js?v=cas111';
 import { barAnimates } from './cas-reveal-logic.js?v=cas117';
 import { initReveal, scheduleReveal, cancelReveal, pollReveals, revealWaiting } from './cas-reveal.js?v=cas117';
 import { normalizeStuckMeta, stuckStatus, clockNow, ageSeconds, heldLine, heldRepeated, slideFraction, slideDone, normalizeRepairXp, repairChip, STUCK_MAX, countLine, countNear, oneLine, UNSTUCK_NOTE, SEND_NOTE } from './cas-stuck.js?v=cas107';
-import { normalizeEffort, effortTag, earnedTag, ruleOf, previewOf, promiseTag, pictureLine, whyLine, doneTapLine, lowerPreview } from './cas-effort.js?v=cas129';
+import { normalizeEffort, effortTag, earnedTag, ruleOf, previewOf, promiseTag, pictureLine, whyLine, doneTapLine, lowerPreview, raisePreview } from './cas-effort.js?v=cas130';
 import { makeTickSync, TICK_TIMEOUT_MS, serverTicks } from './cas-ticks.js?v=cas129';
 import { makePlaceStore, restoreTargetOf, wantsDeskOf } from './cas-place.js?v=cas124';
 import { initCreature, loadCreature, tileNode, denNode, creatureShown, cheer, setRule } from './cas-creature.js?v=cas123';
@@ -14,12 +14,12 @@ import { showRankUp } from './cas-rankup.js?v=cas104';
 import { initGallery, invalidateGallery } from './cas-gallery.js?v=cas117';
 import { stillFor, startPicture, watchMachines, machineName } from './cas-machines.js?v=cas104';
 import { tileArt, PLACES, ROWS, BENCH, tileBuckets, loopsFor, lampFor, tileAfterJump, viewFor } from './cas-places.js?v=cas104';
-import { slideSheet, confirmThen, SLIDE_WORDS, slideLabel, slideTo, sheetDone, sheetFail } from './cas-slide.js?v=cas129';
+import { slideSheet, confirmThen, SLIDE_WORDS, slideLabel, slideTo, sheetDone, sheetFail, SLIDE_RETRY } from './cas-slide.js?v=cas130';
 import { makeArranger } from './cas-arrange.js?v=cas128';
-import { openIds, returnDay, LANDING_SUB, DESK_SUBS, unseenLinks, SHOWN, rankItems, itemsById, orderedIds, moveTo, stepBy, dropIndex, pinnedAfterMove, stepParts, stepDetail, termMap, textParts, plainItem, undoneLine, undoResultLine, xpStays, doneNoteText, ORCHESTRATOR_NOTE, cleanSources, holdUntil, holdDates, serverDay, heldCards, dayWords, HOLD_REASONS, isHttps, linkHost, linkAction, deskRows, casMessage } from './cas-desk-logic.js?v=cas129';
+import { openIds, returnDay, LANDING_SUB, DESK_SUBS, unseenLinks, SHOWN, rankItems, itemsById, orderedIds, moveTo, stepBy, dropIndex, pinnedAfterMove, stepParts, stepDetail, termMap, textParts, plainItem, undoneLine, undoResultLine, xpStays, doneNoteText, ORCHESTRATOR_NOTE, cleanSources, holdUntil, holdDates, serverDay, heldCards, dayWords, HOLD_REASONS, isHttps, linkHost, linkAction, deskRows, casMessage } from './cas-desk-logic.js?v=cas130';
 import { normalizeBlueprints, blueprintView, ideasForPlace, dependsTitles, STATE_WORDS, makeWanter, makeAskLog, askedLine, OPEN_STATES, ideaArt, drawerPlan } from './cas-blueprints.js?v=cas97';
 
-export { rankItems, actions, stuckSheet, whyInput, stepsList };
+export { rankItems, actions, stuckSheet, whyInput, stepsList, kidCard };
 
 const FRESH_MS = 60_000;
 const OLD_FEED_S = 6 * 3600;
@@ -47,6 +47,8 @@ let _toastTimer = 0;
 let _rerankTimer = 0;
 let _openInit = false;
 let _tick = 0;
+let _loadSeq = 0;   // moves on each time a Desk read replaces the data: a tick or untick answer that lands after one must not move numbers that read already holds
+const _paidBefore = new Set();   // card ids whose undo said the card had paid XP: a second Done on them pays nothing more
 let _stopMachines = () => {};
 if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('station-look', () => { try { if (_panel) draw(); } catch { /* the next draw fixes it */ } });
 export function forgetRank() { _rankMemory.forget(); }
@@ -64,11 +66,13 @@ export const forgetPlace = () => { try { localStorage.removeItem('desk-tick-paid
 async function sendTick(body) {
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = setTimeout(() => { try { if (ctl) ctl.abort(); } catch { /* already over */ } }, TICK_TIMEOUT_MS);
+  const seq0 = _loadSeq;
   try {
     const tok = _o.getToken();
     if (!tok) return { ok: false, status: 0, json: {} };
     const res = await fetch(`${_o.apiBase}/api/station/desk/step`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined });
     const json = await res.json().catch(() => ({}));
+    if (_loadSeq !== seq0 && json && typeof json === 'object' && !Array.isArray(json)) json.reloaded_meanwhile = true;   // set by the phone, never by the server
     return { ok: res.ok, status: res.status, json };
   } catch { return { ok: false, status: 0, json: {} }; } finally { clearTimeout(timer); }
 }
@@ -85,6 +89,7 @@ const paidRead = () => {
 };
 const paidWrite = o => { try { if (Object.keys(o).length) localStorage.setItem(PAID_KEY, JSON.stringify(o)); else localStorage.removeItem(PAID_KEY); } catch { /* no memory is fine */ } };
 function paidAdd(id, n) { const o = paidRead(); o[id] = Math.min(1000, (o[id] || 0) + n); const keys = Object.keys(o); if (keys.length > PAID_MAX) delete o[keys[0]]; paidWrite(o); }
+function paidSub(id, n) { const o = paidRead(); if (id in o) { if (o[id] > n) o[id] -= n; else delete o[id]; paidWrite(o); } }
 function paidClear(id) { const o = paidRead(); if (id in o) { delete o[id]; paidWrite(o); } }
 /** The card's promise with what its ticked steps have paid, when it is known and the promise is not for a choice card. */
 const promiseOf = id => { const p = previewOf(_data, id); const n = p && !p.byChoice ? paidRead()[id] : 0; return n ? { ...p, paid: n } : p; };
@@ -130,7 +135,8 @@ function tickPaid(id, index, json) {
   const gained = json && Number.isInteger(json.xp_gained) && json.xp_gained > 0 ? json.xp_gained : 0;
   const up = rankUpOf(json);
   const card = _data && _data.feed && Array.isArray(_data.feed.items) ? _data.feed.items.find(i => i && String(i.id) === String(id) && i.status === 'open') : null;
-  if (gained && _data && card) {   // a card Done has already closed was counted by Done's own reload
+  const stale = !!(json && json.reloaded_meanwhile);   // a Desk read landed while this answer was on its way: it may already hold this payment, so the phone changes no number and asks again
+  if (gained && _data && card && !stale) {   // a card Done has already closed was counted by Done's own reload
     const pv = _data.xp_preview && _data.xp_preview[id];
     const choiceCard = (Array.isArray(card.choices) && card.choices.length > 0) || !!(pv && pv.answered_by_choice);   // the server's number for a choice card already counts the steps ticked: it does not move when a step pays
     if (lowerPreview(pv, choiceCard, gained)) paidAdd(id, gained);
@@ -143,7 +149,21 @@ function tickPaid(id, index, json) {
   _savedLine.set(key, saved);
   _unsent.delete(key);
   _tickNotes.delete(key);   // a note about waiting or sending is out of date now
-  if (up) { tickNote(id, index, saved + ' Rank up: ' + up.name + '.'); load(true); } else drawQuiet();
+  if (up) { tickNote(id, index, saved + ' Rank up: ' + up.name + '.'); load(true); } else { drawQuiet(); if (gained && stale) load(true); }
+}
+/** The server took XP back with an untick: lower the numbers that count it by exactly that much, once, and never below zero. */
+function xpTakenBack(id, back, json) {
+  if (!_data) return;
+  if (json && json.reloaded_meanwhile) { load(true); return; }   // a read landed meanwhile: it may already hold the refund, so nothing moves twice
+  const card = _data.feed && Array.isArray(_data.feed.items) ? _data.feed.items.find(i => i && String(i.id) === String(id) && i.status === 'open') : null;
+  if (card) {
+    const pv = _data.xp_preview && _data.xp_preview[id];
+    const choiceCard = (Array.isArray(card.choices) && card.choices.length > 0) || !!(pv && pv.answered_by_choice);
+    if (raisePreview(pv, choiceCard, back)) paidSub(id, back);
+  }
+  const pr = _data.progress;
+  if (pr && typeof pr.xp === 'number') pr.xp = Math.max(0, pr.xp - back);
+  if (pr && pr.today && typeof pr.today.xp === 'number') pr.today.xp = Math.max(0, pr.today.xp - back);
 }
 /** The words for a server refusal: its own plain sentence with a capital and a full stop. */
 const refusalWords = detail => {
@@ -158,7 +178,7 @@ function followServer(id, json) {
   [...have].forEach(n => { if (!_sync.held(id, n) && !waiting.has(n)) _place.setTick(id, n, false); });
   json.steps_done.forEach(n => { if (Number.isInteger(n) && !have.has(n) && !_sync.queuedOff(id).has(n)) _place.setTick(id, n, true); });
 }
-/** The server answered an untick. Done: the box is empty and the step shows the server's own line; nothing about XP is added here. Old server: it stays ticked and says so. Refused: the server's words, and the box goes back to what the server holds. */
+/** The server answered an untick. Done: the box is empty and the step shows the server's own line; when the answer says XP was taken back (`xp_refunded`) the XP numbers on screen drop by that much, and an answer without it (an older server) moves none. Old server: it stays ticked and says so. Refused: the server's words, and the box goes back to what the server holds. */
 function tickOff(id, index, out) {
   const key = id + '|' + index;
   _unsent.delete(key); _tickNotes.delete(key); _lasting.delete(key);
@@ -166,6 +186,8 @@ function tickOff(id, index, out) {
     _savedLine.delete(key);
     _place.setTick(id, index, false);
     followServer(id, out.json);
+    const back = out.json && Number.isInteger(out.json.xp_refunded) && out.json.xp_refunded > 0 && out.json.xp_refunded <= 1000 ? out.json.xp_refunded : 0;
+    if (back) xpTakenBack(id, back, out.json);
     const line = out.json && typeof out.json.line === 'string' ? out.json.line.trim().slice(0, 160) : '';
     tickNote(id, index, line || 'Unticked.');
     return;
@@ -287,6 +309,7 @@ const failWords = res => SAY[res.status] || (typeof res.json.detail === 'string'
 async function answer(id, kind, extra = {}) {
   if (_busy.has(id)) return false;
   _busy.add(id);
+  const wasPaid = _paidBefore.has(id) || !!(_data && Array.isArray(_data.done_log) && _data.done_log.some(d => d && d.card_id === id && Number.isInteger(d.xp_earned) && d.xp_earned > 0));   // read before the answer reloads the Desk
   if (kind === 'done') { try { await _sync.settle(id); } catch { /* waiting ticks never block Done */ } }
   const res = await post('/answer', { id, kind, ...extra });
   _busy.delete(id);
@@ -306,13 +329,17 @@ async function answer(id, kind, extra = {}) {
   const xp = kind === 'done' || kind === 'choice' ? xpLine(res.json) : '';
   const up = rankUpOf(res.json);
   if (kind === 'done') scheduleReveal(id); else if (kind === 'undo') cancelReveal(id);
-  if (kind === 'done' || kind === 'choice') { try { cheer(res.json.xp_gained); loadCreature(true).then(() => { if (_panel) drawQuiet(); }); } catch { /* a nicety */ } }
-  say(kind === 'undo' ? undoResultLine(res.json) : [res.json.line || 'Saved.', xp, up ? 'Rank up: ' + up.name + '.' : ''].filter(Boolean).join(' '), undoable ? () => answer(id, 'undo') : null);
+  const paidNow = Number.isInteger(res.json.xp_gained) && res.json.xp_gained > 0;   // the server's own number: nothing gained means nothing to celebrate
+  if (kind === 'undo' && res.json.xp_paid === true) _paidBefore.add(id);
+  if ((kind === 'done' || kind === 'choice') && paidNow) { try { cheer(res.json.xp_gained); loadCreature(true).then(() => { if (_panel) drawQuiet(); }); } catch { /* a nicety */ } }
+  say(kind === 'undo' ? undoResultLine(res.json) : (kind === 'done' || kind === 'choice') && !paidNow ? nothingPaidLine(wasPaid) : [res.json.line || 'Saved.', xp, up ? 'Rank up: ' + up.name + '.' : ''].filter(Boolean).join(' '), undoable ? () => answer(id, 'undo') : null);
   await load(true);
   return true;
 }
 
-const ask = (title, quote, note, label) => ({ title, quote, note, label });
+/** The plain line for a Done or a choice that paid nothing: it is saved and no celebration shows. It says why only when the phone knows the card paid before (its undo said so, or its Done log row shows XP earned). */
+export const nothingPaidLine = wasPaid => 'Saved. Nothing more was paid' + (wasPaid ? ', because this card already paid.' : '.');
+const ask = (title, quote, note, label, retryLabel) => ({ title, quote, note, label, ...(retryLabel ? { retryLabel } : {}) });
 /** What the Undo sheet says about the card afterwards: a Done answer comes back as not done, a choice comes back with no answer. The XP sentence is there only when the row or answer shows XP was earned. */
 export function undoNote(said, paid) {
   return (said === 'Done' ? 'The card goes back on your list as not done.' : 'The card goes back on your list with no answer.') + (paid === true ? ' ' + xpStays(said) : '');
@@ -595,14 +622,14 @@ function stuckNoteBox(b) {
   return box;
 }
 
+const stuckSpec = question => ({ title: 'Send this to Cas?', aria: 'Send this to Cas', quote: '\u201c' + question + '\u201d',
+    note: 'Cas will write repair missions for this card. Cas never spends money; a question about cost only gets an explanation.', label: slideLabel('stuck'), retryLabel: SLIDE_RETRY });
 function stuckSheet(question, onConfirm, onCancel) {
-  return slideSheet({ title: 'Send this to Cas?', aria: 'Send this to Cas', quote: '\u201c' + question + '\u201d',
-    note: 'Cas will write repair missions for this card. Cas never spends money; a question about cost only gets an explanation.', label: slideLabel('stuck') }, onConfirm, onCancel);
+  return slideSheet(stuckSpec(question), onConfirm, onCancel);
 }
 
 function openStuckSheet(item, why) {
-  const sheet = stuckSheet(why, () => { sheet.remove(); answer(item.id, 'stuck', { why }); }, () => sheet.remove());
-  document.body.append(sheet);
+  confirmThen(stuckSpec(why), () => answer(item.id, 'stuck', { why }));   // the sheet stays until the server has taken it; a failure keeps it open with the retry slide
 }
 
 function goToMissions(c, id) {
@@ -647,16 +674,17 @@ function actions(item, stuckNow, kidsNode) {
 }
 
 async function sendToCas(kid, parent, why) {
-  if (_busy.has(kid.id)) return;
-  if (!_o.send) { _o.openCas(casMessage(parent, kid, why)); return; }
+  if (_busy.has(kid.id)) return false;
+  if (!_o.send) { _o.openCas(casMessage(parent, kid, why)); return true; }
   _busy.add(kid.id);
   if (!_sentKids.has(kid.id)) {
-    try { await _o.send(casMessage(parent, kid, why)); } catch { _busy.delete(kid.id); say('Not sent. Try again.'); return; }
+    try { await _o.send(casMessage(parent, kid, why)); } catch { _busy.delete(kid.id); const text = 'Not sent. Try again.'; say(text); sheetFail(text); return false; }   // the sheet stays open with the retry slide
     _sentKids.add(kid.id);
   }
   _busy.delete(kid.id);
-  await answer(kid.id, 'done');
+  if (!(await answer(kid.id, 'done'))) return false;   // the message went; only marking it done failed, and answer() has shown that on the sheet
   say('Sent to Cas.');
+  return true;
 }
 
 let _kidOpen = null;
@@ -679,7 +707,7 @@ function kidCard(item, done, stuckNow, parent, why, chip) {
   });
   if (item.summary) k.append(el('p', 'dk-sum', item.summary));
   if (item.cas_prompt) {
-    k.append(button('dk-act cas', SLIDE_WORDS.sendToCas, () => confirmThen(ask('Send this to Cas?', item.title, SEND_NOTE + ' A message cannot be unsent.', slideLabel('sendToCas')), () => sendToCas(item, parent, why))), el('p', 'dk-note dk-actnote', SEND_NOTE));
+    k.append(button('dk-act cas', SLIDE_WORDS.sendToCas, () => confirmThen(ask('Send this to Cas?', item.title, SEND_NOTE + ' A message cannot be unsent.', slideLabel('sendToCas'), SLIDE_RETRY), () => sendToCas(item, parent, why))), el('p', 'dk-note dk-actnote', SEND_NOTE));
     return k;
   }
   const seen = new Set();
@@ -1162,6 +1190,9 @@ export function doneRow(d) {
 /** The address and the sign-in token the sends use, for the tests (the page sets them through initDesk). */
 export const setSendOptions = options => { _o = { ..._o, ...options }; };
 
+/** For tests: what the card's tag says (the server's number and what its ticked steps have paid), and a forced Desk read. */
+export const xpLeftOf = id => { const p = promiseOf(id); return p ? { xp: p.xp, paid: p.paid || 0 } : null; };
+export const reloadDesk = () => load(true);
 /** The words of the last toast, for the tests. */
 export const lastToast = () => (_toast ? _toast.text : '');
 
@@ -1412,6 +1443,7 @@ async function doLoad(force) {
     const data = await res.json();
     if (!data || typeof data !== 'object') throw new Error('shape');
     if (_o.getToken() !== tok) throw new Error('signed out meanwhile');
+    _loadSeq++;
     _data = data;
     const prog = normalizeProgress(data.progress);
     syncLook(prog);

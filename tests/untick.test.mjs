@@ -265,7 +265,7 @@ test('U2: the Undo sheet says the XP sentence only when the row shows XP was ear
   ] });
   assert.deepEqual(doneList.map(d => d.xpEarned), [true, false, false, false]);
   const sheetNote = d => { freshDocument(); find(desk.doneRow(d), 'dk-undo').fire('click'); return find(document.body.children[0], 'dk-sheetnote').textContent; };
-  assert.equal(sheetNote(doneList[0]), 'The card goes back on your list as not done. The XP it paid stays; doing it again pays nothing extra.');
+  assert.equal(sheetNote(doneList[0]), 'The card goes back on your list as not done. The XP it paid stays; answering again pays nothing extra.');
   assert.equal(sheetNote(doneList[1]), 'The card goes back on your list as not done.');
   assert.equal(sheetNote(doneList[2]), 'The card goes back on your list with no answer.');
   assert.equal(sheetNote(doneList[3]), 'The card goes back on your list as not done.');
@@ -273,7 +273,7 @@ test('U2: the Undo sheet says the XP sentence only when the row shows XP was ear
 
 test('U2: the "Undone at" line on a log row and on the old card says the XP words only for a row that earned XP', () => {
   const at = 1_800_000_000;
-  assert.match(logic.undoneLine(at, 'Done', true), /^Undone at .*\. The XP it paid stays; doing it again pays nothing extra\.$/);
+  assert.match(logic.undoneLine(at, 'Done', true), /^Undone at .*\. The XP it paid stays; answering again pays nothing extra\.$/);
   assert.match(logic.undoneLine(at, 'Yes', true), /answering again pays nothing extra\.$/);
   for (const paid of [false, undefined, null]) assert.match(logic.undoneLine(at, 'Done', paid), /^Undone at \d{1,2}:\d{2}\s?[AP]M\.$/);
   freshDocument();

@@ -2,9 +2,9 @@
 
 import {
   BLOCKS, agoText, hoursText, weekText, windowText, streakText, carryTag, statusInfo, proofInfo, tickAction, loopAction, numbersFor, numberView, bulletinSections,
-  tomorrowLocal, resetText, budgetLabel, timeWords, sittingTitle, normalizeOrders, normalizeDashboard, sittingGroups, quickGroup, quickTitle, rundownText, allDoneText, weekNote, onTodaysList, addView, addFailText, alreadyListed, ADD_CAVEAT,
+  tomorrowLocal, resetText, budgetLabel, timeWords, sittingTitle, normalizeOrders, normalizeDashboard, sittingGroups, quickGroup, quickTitle, rundownText, allDoneText, weekNote, onTodaysList, addView, ADD_LABEL, addFailText, alreadyListed, ADD_CAVEAT,
 } from './cas-orders-logic.js?v=cas120';
-import { confirmThen, SLIDE_WORDS, slideLabel, slideTo, sheetFail } from './cas-slide.js?v=cas129';
+import { confirmThen, SLIDE_WORDS, slideLabel, SLIDE_RETRY, sheetFail } from './cas-slide.js?v=cas130';
 
 const TIMEOUT_MS = 15_000;
 const TOAST_MS = 8_000;
@@ -149,7 +149,7 @@ export function addRow(item) {
   if (v.show === 'none') return null;
   const box = el('div', 'dk-addrow');
   if (v.show === 'mark') { box.append(el('p', 'dk-onlist', v.text)); return box; }
-  const b = button('dk-add', v.label, () => confirmThen({ title: 'Add this to today\'s Orders?', quote: item.title, note: v.caveat, label: slideTo(v.label) }, () => addToOrders(item.id)));
+  const b = button('dk-add', v.label, () => confirmThen({ title: 'Add this to today\'s Orders?', quote: item.title, note: v.caveat, label: v.label === ADD_LABEL ? slideLabel('addToOrders') : SLIDE_RETRY }, () => addToOrders(item.id)));
   b.disabled = v.busy;
   b.setAttribute('aria-busy', String(v.busy));
   box.append(b, el('p', 'dk-note dk-actnote', v.caveat));

@@ -146,7 +146,7 @@ test('after an undo the line shows the first answer AND the undo time, with the 
   const u = texts.find(t => /^Undone /.test(t));
   assert.match(u, /^Undone at \d{1,2}:\d{2}\s?[AP]M\. The XP it paid stays; answering again pays nothing extra\.$/);
   assert.match(logic.undoneLine(NaN, '', true), /^Undone\. The XP it paid stays/);
-  assert.match(logic.undoneLine(1_800_000_000, 'Done', true), /^Undone at .*\. The XP it paid stays; doing it again pays nothing extra\.$/);
+  assert.match(logic.undoneLine(1_800_000_000, 'Done', true), /^Undone at .*\. The XP it paid stays; answering again pays nothing extra\.$/);
 });
 
 test('doneList keeps what the server says about the card, and a line without a card id is never undoable', () => {
@@ -192,12 +192,12 @@ test('the server cannot be reached: a plain message, no optimistic change; a ref
   reply = () => ({ ok: true, status: 200, json: async () => ({ line: 'Undone.' }) });
 });
 
-test('the build is v129 everywhere: the worker, the cache strings, and the new module is in the shell list', () => {
-  assert.match(read('sw.js'), /const VERSION = 'jarvis-cas-v129'/);
+test('the build is v130 everywhere: the worker, the cache strings, and the new module is in the shell list', () => {
+  assert.match(read('sw.js'), /const VERSION = 'jarvis-cas-v130'/);
   assert.match(read('sw.js'), /'js\/cas-slide\.js'/);
-  assert.match(read('js/cas-desk.js'), /cas-slide\.js\?v=cas129/);
-  assert.match(read('js/cas-orders.js'), /cas-slide\.js\?v=cas129/);
-  assert.match(read('index.html'), /app\.js\?v=cas129/);
+  assert.match(read('js/cas-desk.js'), /cas-slide\.js\?v=cas130/);
+  assert.match(read('js/cas-orders.js'), /cas-slide\.js\?v=cas130/);
+  assert.match(read('index.html'), /app\.js\?v=cas130/);
   assert.match(read('index.html'), /cas-desk\.css\?v=36/);
 });
 

@@ -49,6 +49,14 @@ export function lowerPreview(pv, choiceCard, gained) {
   return true;
 }
 
+/** A tick was taken back and the server returned `back` XP: put it back on the card's number on screen (the server's own number moves the same way on the next read). The mirror of lowerPreview.
+ *  A choice card's number never moved when a step paid, so it does not move now. Never above the 1000 the phone accepts. */
+export function raisePreview(pv, choiceCard, back) {
+  if (choiceCard || !pv || !Number.isInteger(pv.xp) || pv.answered_by_choice === true || !Number.isInteger(back) || back <= 0) return false;
+  pv.xp = Math.min(1000, pv.xp + back);
+  return true;
+}
+
 /** The tag on an open card. With a server promise it is exactly that: "up to 175 XP" under the old rule (a card pays for its steps and bonuses), "60 XP" under flat,
  *  "L · 100 XP" under the effort rule (the size is what pays). Without one it is the plain size, as before. */
 export function promiseTag(e, p, rule, hasChoices = false) {

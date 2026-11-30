@@ -238,7 +238,7 @@ export function undoneLine(at, said, paid) {
   return 'Undone' + when + '.' + (paid === true ? ' ' + xpStays(said) : '');
 }
 /** The XP sentence about an undo. Said only when the answer is known to have paid XP. */
-export const xpStays = said => 'The XP it paid stays; ' + (said === 'Done' ? 'doing it again' : 'answering again') + ' pays nothing extra.';
+export const xpStays = () => 'The XP it paid stays; answering again pays nothing extra.';   // one wording for a Done and a choice: it is the server's own wording on the undo toast
 /** The words after an undo went through: the server's own line when it sent one, else the plain words an older server gets. */
 export function undoResultLine(json) {
   const l = json && typeof json.line === 'string' ? json.line.trim() : '';

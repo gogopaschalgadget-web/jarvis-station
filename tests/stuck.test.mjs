@@ -148,9 +148,9 @@ test('every changed module carries the new tag and the service worker the new ve
   const idx = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
   const desk = readFileSync(new URL('../js/cas-desk.js', import.meta.url), 'utf8');
-  assert.match(idx, /js\/app\.js\?v=cas129/);
+  assert.match(idx, /js\/app\.js\?v=cas130/);
   assert.match(idx, /cas-desk\.css\?v=36/);
-  assert.match(app, /cas-desk\.js\?v=cas129/);
+  assert.match(app, /cas-desk\.js\?v=cas130/);
   assert.match(desk, /cas-stuck\.js\?v=cas107/);
 });
 
@@ -357,7 +357,7 @@ test('the desk source draws the stamp from the stuck state, scrolls to the missi
   assert.match(src, /openStuckSheet\(item, text\(\)\);/);
   const stuckClick = src.slice(src.indexOf("row.append(button('dk-act', 'Stuck'"), src.indexOf('box.append(row);'));
   assert.doesNotMatch(stuckClick, /answer\(item\.id, 'stuck'/);
-  assert.match(src, /const sheet = stuckSheet\(why, \(\) => \{ sheet\.remove\(\); answer\(item\.id, 'stuck', \{ why \}\); \}/);
+  assert.match(src, /confirmThen\(stuckSpec\(why\), \(\) => answer\(item\.id, 'stuck', \{ why \}\)\);/);
 });
 
 import { STUCK_MAX, STUCK_NEAR, countLine, countNear, oneLine } from '../js/cas-stuck.js';

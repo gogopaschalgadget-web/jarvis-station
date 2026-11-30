@@ -285,7 +285,7 @@ test('SHOULD 3: the step answer is used: onPaid gets xp_gained and rank_up, and 
   assert.match(read('js/cas-effort.js'), /pv\.xp = Math\.max\(0, pv\.xp - gained\)/);
   assert.match(desk, /pr\.xp \+= gained/);
   assert.match(desk, /\['Saved\.', gained \? '\+' \+ gained \+ ' XP\.' : ''\]/);
-  assert.match(desk, /if \(up\) \{ tickNote\(id, index, saved \+ ' Rank up: ' \+ up\.name \+ '\.'\); load\(true\); \} else drawQuiet\(\);/);
+  assert.match(desk, /if \(up\) \{ tickNote\(id, index, saved \+ ' Rank up: ' \+ up\.name \+ '\.'\); load\(true\); \} else \{ drawQuiet\(\); if \(gained && stale\) load\(true\); \}/);
   assert.match(desk, /makeTickSync\([^\n]*sendTick, tickPaid, tickOff\)/);
   assert.match(desk, /li\.append\(el\('small', line\.cls, line\.text\)\)/, 'set as text, never as markup');
   assert.doesNotMatch(desk.slice(desk.indexOf('function tickPaid'), desk.indexOf('const _sync')), /innerHTML|insertAdjacentHTML/);
@@ -407,7 +407,7 @@ test('NOTE 5: a tick answer that lands after Done closed the card moves no Desk 
   const desk = read('js/cas-desk.js');
   const paid = desk.slice(desk.indexOf('function tickPaid'), desk.indexOf('const _sync'));
   assert.match(paid, /i\.status === 'open'/);
-  assert.match(paid, /if \(gained && _data && card\)/);
+  assert.match(paid, /if \(gained && _data && card && !stale\)/);
   assert.match(paid, /Number\.isInteger\(json\.xp_gained\) && json\.xp_gained > 0/, 'xp_gained must be a whole number');
   assert.match(desk, /const TICK_NOTE_MS = 6000;/);
 });
